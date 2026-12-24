@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Embeddings without NumPy**: `EmbeddingGenerator` returned the same constant
+  vector for every text when NumPy was not installed (the case after a plain
+  `pip install flamehaven-filesearch`), so every similarity was 1.0. Image
+  vectors were all zeros and multimodal vectors ignored the image. All three now
+  use the same projection as the NumPy path, in pure Python. Vectors generated
+  with NumPy are unchanged.
+- **In-memory semantic search without NumPy**: `ChronosGrid` stored no vectors
+  and returned no results when NumPy was not installed, so semantic and hybrid
+  search silently used keywords only. It now returns the same scores as with
+  NumPy, in pure Python (slower; see `docs/wiki/Gravitas_DSP_Engine.md`).
+- **int8 quantization range**: `ChronosGrid` took the range from the first stored
+  vector and clipped later ones to it, so scores depended on which document was
+  added first. A first document with only symbols lowered exact matches from 1.0
+  to 0.5-0.8. Each vector now has its own scale. The same range was applied to
+  vectors passed to the HNSW index, which could make unrelated texts look alike;
+  they are now passed unchanged. In-memory similarity scores change slightly.
+- **`docs/wiki/Gravitas_DSP_Engine.md`**: corrected the usage example, the NumPy
+  requirement, the quantization description and the storage description.
+
 ---
 
 ## [1.6.5] - 2026-05-17

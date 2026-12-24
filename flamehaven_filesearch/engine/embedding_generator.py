@@ -9,6 +9,7 @@
 
 import hashlib
 import logging
+import math
 import os
 import re
 from typing import Any, Dict, List, Optional
@@ -118,6 +119,21 @@ class EmbeddingGenerator:
 
         return features
 
+    @staticmethod
+    def _l2_normalize(values: List[float]) -> Any:
+        """
+        Scale to unit length; a zero vector stays zero.
+
+        Returns a float32 array with NumPy, a list of floats without it.
+        """
+        if NUMPY_AVAILABLE:
+            vector = np.array(values, dtype=np.float32)
+            norm = np.linalg.norm(vector)
+            return vector / norm if norm > 1e-10 else vector
+
+        norm = math.sqrt(sum(v * v for v in values))
+        return [v / norm for v in values] if norm > 1e-10 else values
+
     def _vectorize_text(self, text: str, lang: str = None) -> Any:
         """
         SIDRCE Signed Hashing + Current efficiency.
@@ -127,18 +143,10 @@ class EmbeddingGenerator:
         2. Signed hashing projection (collision mitigation)
         3. L2 normalization
         """
-        if not NUMPY_AVAILABLE:
-            return [0.1] * self.VECTOR_DIM
-
-        vector = np.zeros(self.VECTOR_DIM, dtype=np.float32)
-
-        features = self._extract_features(text, lang=lang)
-
-        if not features:
-            return vector
+        vector = [0.0] * self.VECTOR_DIM
 
         # Signed feature hashing (SIDRCE core algorithm)
-        for feature, weight in features:
+        for feature, weight in self._extract_features(text, lang=lang):
             # SHA-256 deterministic hashing
             h = hashlib.sha256(feature.encode("utf-8")).digest()
 
@@ -153,12 +161,7 @@ class EmbeddingGenerator:
             # Accumulate with weight
             vector[idx] += sign * weight
 
-        # L2 normalization
-        norm = np.linalg.norm(vector)
-        if norm > 1e-10:
-            vector = vector / norm
-
-        return vector
+        return self._l2_normalize(vector)
 
     def generate(self, text: str, lang: str = None) -> Optional[Any]:
         """
@@ -222,10 +225,7 @@ class EmbeddingGenerator:
                 else [0.0] * self.VECTOR_DIM
             )
 
-        if not NUMPY_AVAILABLE:
-            return [0.0] * self.VECTOR_DIM
-
-        vector = np.zeros(self.VECTOR_DIM, dtype=np.float32)
+        vector = [0.0] * self.VECTOR_DIM
         seed = hashlib.sha256(image_bytes).digest()
         idx = 0
         while idx < self.VECTOR_DIM:
@@ -236,10 +236,7 @@ class EmbeddingGenerator:
                 idx += 1
             seed = hashlib.sha256(seed + image_bytes[:16]).digest()
 
-        norm = np.linalg.norm(vector)
-        if norm > 1e-10:
-            vector = vector / norm
-        return vector
+        return self._l2_normalize(vector)
 
     def generate_multimodal(
         self,
@@ -258,7 +255,12 @@ class EmbeddingGenerator:
         image_vector = self.generate_image_bytes(image_bytes)
 
         if not NUMPY_AVAILABLE:
-            return text_vector
+            return self._l2_normalize(
+                [
+                    t * float(text_weight) + i * float(image_weight)
+                    for t, i in zip(text_vector, image_vector)
+                ]
+            )
 
         text_vector = np.array(text_vector, dtype=np.float32)
         image_vector = np.array(image_vector, dtype=np.float32)
