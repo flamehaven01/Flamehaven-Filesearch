@@ -6,11 +6,12 @@ Extracted from core.py.
 import logging
 import re
 import textwrap
+from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, unquote
 
-from .engine.hybrid_search import BM25, reciprocal_rank_fusion
+from .engine.hybrid_search import BM25, _stem, reciprocal_rank_fusion
 from .engine.quality_gate import (
     SearchQualityGate,
     SearchMetaLearner,
@@ -25,6 +26,24 @@ _PROMPT_CHARS_PER_DOC = 1200
 # docs/wiki/Benchmarks.md
 _VECTOR_WEIGHT = 0.3
 _LEXICAL_TOKEN_RE = re.compile(r"[a-z0-9\uac00-\ud7a3]+")
+
+
+def _densest(found: List["re.Match[str]"], width: int) -> Tuple[int, int]:
+    """Start and end of the first stretch with the most different words."""
+    inside: Counter = Counter()
+    best, span, first = 0, (0, 0), 0
+    for match in found:
+        inside[match.group()] += 1
+        while (  # too long, or the same word stands nearer
+            found[first].start() < match.end() - width
+            or inside[found[first].group()] > 1
+        ):
+            inside[found[first].group()] -= 1
+            first += 1
+        different = sum(1 for count in inside.values() if count > 0)
+        if different > best:
+            best, span = different, (found[first].start(), match.end())
+    return span
 
 
 class LocalSearchMixin:
@@ -698,14 +717,16 @@ class LocalSearchMixin:
             return text[:max_chars].rstrip()
         return text
 
-    def _build_semantic_excerpt(self, doc: Dict[str, Any], query: str) -> str:
+    def _build_semantic_excerpt(
+        self, doc: Dict[str, Any], query: str, width: int = 300
+    ) -> str:
         """Return an answer snippet that includes retrieved chunk context when available."""
         headings = self._doc_headings(doc)
         heading_label = f"[{' > '.join(headings)}]" if headings else ""
         context = self._doc_context(doc)
         content = self._doc_content(doc)
 
-        main = self._build_snippet(content, query) or textwrap.shorten(
+        main = self._build_snippet(content, query, width) or textwrap.shorten(
             " ".join(content.replace("\n", " ").split()),
             width=180,
             placeholder="...",
@@ -869,12 +890,7 @@ class LocalSearchMixin:
                 {"title": d["title"], "uri": d["uri"]}
                 for d in exact_docs[: self.config.max_sources]
             ]
-            answer = (
-                " ".join(
-                    self._build_semantic_excerpt(d, query) for d in exact_docs[:5]
-                ).strip()
-                or "Found exact note match."
-            )
+            answer = self._quote(exact_docs, query) or "Found exact note match."
             meta_learner.record(store_name, search_mode, exact_confidence)
             self._run_meta_adapt(store_name, meta_learner)
             result = {
@@ -923,12 +939,8 @@ class LocalSearchMixin:
                 if verdict == "FORGE":
                     sources = self._forge_augment_sources(sources, docs, query)
 
-                snippets = [
-                    self._build_semantic_excerpt(d, query) for d in answer_docs[:5]
-                ]
                 answer = (
-                    " ".join(s for s in snippets if s)
-                    or "Hybrid: BM25+semantic fusion."
+                    self._quote(answer_docs, query) or "Hybrid: BM25+semantic fusion."
                 )
                 meta_learner.record(store_name, search_mode, confidence)
                 self._run_meta_adapt(store_name, meta_learner)
@@ -949,20 +961,22 @@ class LocalSearchMixin:
                 return result
 
         by_vector = search_mode in ("semantic", "multimodal") and semantic_results
-        matches: List[Tuple[Dict, str]] = []
+        # (source, the document or its passage to quote)
+        matches: List[Tuple[Dict, Dict]] = []
         if not by_vector:
             # Whole words, ranked; then parts of words to fill up
             for passage in self._keyword_ranked_docs(store_name, query):
                 uri = self._canonical_uri(passage["uri"])
                 doc = self._get_doc_by_uri(store_name, uri) or passage
-                matches.append((doc, self._build_semantic_excerpt(passage, query)))
+                matches.append((doc, passage))
             found = {doc["uri"] for doc, _ in matches}
             for doc in docs:
                 if len(matches) >= self.config.max_sources:
                     break
-                snippet = self._build_snippet(doc["content"], query)
-                if snippet and doc["uri"] not in found:
-                    matches.append((doc, snippet))
+                if doc["uri"] not in found and self._build_snippet(
+                    doc["content"], query
+                ):
+                    matches.append((doc, doc))
 
         if by_vector:
             answer, sources = self._fallback_sources(
@@ -979,10 +993,7 @@ class LocalSearchMixin:
                 if exact_note:
                     backstop_docs = exact_note[0]
                 answer = (
-                    " ".join(
-                        self._build_semantic_excerpt(doc, query)
-                        for doc in backstop_docs[:5]
-                    ).strip()
+                    self._quote(backstop_docs, query)
                     or "Found related content via lexical backstop."
                 )
                 sources = [
@@ -998,7 +1009,7 @@ class LocalSearchMixin:
                 {"title": doc["title"], "uri": doc["uri"]}
                 for doc, _ in matches[: self.config.max_sources]
             ]
-            answer = " ".join(snippet for _, snippet in matches[:5])
+            answer = self._quote([passage for _, passage in matches], query)
 
         first = self._canonical_uri(sources[0]["uri"]) if sources else ""
         exact_first = bool(
@@ -1075,8 +1086,7 @@ class LocalSearchMixin:
         resolved = self._dedupe_doc_clusters(resolved, max_per_cluster=2)
         if not resolved:
             return None
-        snippets = [self._build_semantic_excerpt(d, query) for d in resolved[:5]]
-        answer = " ".join(s for s in snippets if s) or (
+        answer = self._quote(resolved, query) or (
             "Found related content via semantic search."
             if search_mode == "semantic"
             else "Found related items based on multimodal similarity."
@@ -1103,32 +1113,53 @@ class LocalSearchMixin:
                 return resolved
         return "No matching content found in stored files.", []
 
-    def _build_snippet(self, content: str, query: str) -> str:
-        """Return a 300-char snippet around the first query term match.
-
-        Tries the full query string first; falls back to individual keywords
-        (length > 3) so natural language questions find relevant excerpts.
+    def _build_snippet(self, content: str, query: str, width: int = 300) -> str:
         """
-        if not content:
-            return ""
+        Return the part of content that answers best to the query, or "".
+
+        That is where the full query stands, else where most of its words (longer
+        than 3 letters, or 1 in Korean) stand close together.
+        """
         haystack = content.lower()
         needle = query.lower()
-        idx = haystack.find(needle)
-        if idx == -1:
-            # Keyword fallback: first significant word that appears in content
-            for word in needle.split():
-                if len(word) > 3:
-                    idx = haystack.find(word)
-                    if idx != -1:
-                        needle = word
-                        break
-        if idx == -1:
-            return ""
-        window = 160
-        start = max(idx - window, 0)
-        end = min(idx + len(needle) + window, len(content))
-        snippet = " ".join(content[start:end].replace("\n", " ").split())
-        return textwrap.shorten(snippet, width=300, placeholder="...")
+        first = haystack.find(needle) if needle else -1
+        last = first + len(needle)
+        if first == -1:
+            words = [
+                word
+                for word in self._query_terms(query)
+                if len(word) > (1 if word >= "\uac00" else 3)
+            ]
+            # The stem also finds other forms of the word
+            stems = [(_stem(word), word) for word in words]
+            parts = {stem if word.startswith(stem) else word for stem, word in stems}
+            pattern = "|".join(sorted(parts - {""}, key=len, reverse=True))
+            found = list(re.finditer(pattern, haystack)) if pattern else []
+            if not found:
+                return ""
+            first, last = _densest(found, width)
+        if len(content) <= width:
+            return " ".join(content.split())
+        room = max(width - (last - first), 0) // 2
+        start = max(min(first - room, len(content) - width), 0)
+        end = min(start + width, len(content))
+        # Leave out the halves of words at both ends
+        if start and not content[start - 1].isspace():
+            space = re.search(r"\s", content[start:first])
+            start = start + space.end() if space else first
+        if end < len(content) and not content[end].isspace():
+            space = re.search(r"\s\S*$", content[last:end])
+            end = last + space.start() if space else end
+        snippet = " ".join(content[start:end].split())
+        return snippet + ("..." if end < len(content) else "")
+
+    def _quote(self, docs: List[Dict[str, Any]], query: str) -> str:
+        """The answer without a language model: the first passage and parts of more."""
+        excerpts = [
+            self._build_semantic_excerpt(doc, query, width=300 if rank else 800)
+            for rank, doc in enumerate(docs[:5])
+        ]
+        return "\n\n".join(excerpt for excerpt in excerpts if excerpt)
 
     def _build_rag_prompt(self, query: str, docs: List[Dict[str, Any]]) -> str:
         """Build a context-grounded RAG prompt."""

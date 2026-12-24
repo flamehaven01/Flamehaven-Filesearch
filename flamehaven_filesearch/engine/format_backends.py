@@ -14,6 +14,7 @@ etc.) are still guarded with ImportError inside each backend.
 """
 
 import logging
+import re
 import subprocess
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Type
@@ -114,10 +115,7 @@ class PDFBackend(AbstractFormatBackend):
     supported_extensions = {".pdf"}
 
     def extract(self, file_path: str) -> str:
-        result = self._try_pymupdf(file_path)
-        if result:
-            return result
-        return self._try_pypdf(file_path)
+        return whole_words(self._try_pymupdf(file_path) or self._try_pypdf(file_path))
 
     def _try_pymupdf(self, file_path: str) -> str:
         try:
@@ -417,6 +415,41 @@ def _has_background(run: object, qn: Callable[[str], str]) -> bool:
             return True  # the color of a text box is set elsewhere
         element = element.getparent()  # type: ignore[attr-defined]
     return False
+
+
+_LIGATURES = {
+    0xFB00: "ff",
+    0xFB01: "fi",
+    0xFB02: "fl",
+    0xFB03: "ffi",
+    0xFB04: "ffl",
+    0xFB05: "st",
+    0xFB06: "st",
+}
+_LETTERS = r"(?<![^\W\d_])[^\W\d_]+"
+_CUT_WORD = re.compile(rf"({_LETTERS})-[ \t]*\n[ \t]*([^\W\d_]+)")
+_WITH_HYPHEN = re.compile(rf"(?=({_LETTERS}-[^\W\d_]+))")
+
+
+def whole_words(text: str) -> str:
+    """
+    The text of a PDF with its words as they were written.
+
+    Google Docs puts a zero-width space before and after each word, often without
+    a real space; typeset papers cut words at the end of a line and print "fi" as
+    one sign. A search would not find any of these words.
+    """
+    text = re.sub("\u200b{2,}", " ", text).translate(_LIGATURES)
+    with_hyphen = set(_WITH_HYPHEN.findall(text))
+
+    def join(cut: "re.Match[str]") -> str:
+        start, end = cut.groups()
+        if not end[0].islower():
+            return cut.group()
+        whole = f"{start}-{end}"
+        return whole if whole in with_hyphen else start + end
+
+    return _CUT_WORD.sub(join, text)
 
 
 def _visible_pdf_text(page: Any) -> str:

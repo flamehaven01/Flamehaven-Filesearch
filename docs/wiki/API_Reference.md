@@ -125,6 +125,9 @@ values can be compared. Not present in answers of Gemini's own file search.
 - Multimodal search gives the cosine similarity of the best hit instead;
   `confidence_method` is then `vector_similarity`, otherwise `word_coverage`
 
+`answer` without a language model: the best passage of the first source (up to 800
+characters) and the best 300 characters of up to four more, each after an empty line.
+
 `answer` has no images, and no links to addresses that stand neither in the documents nor
 in the question; an unknown bare address is replaced by `[link removed]`.
 

@@ -19,11 +19,12 @@ from .engine import ChronosConfig, ChronosGrid, GravitasPacker, IntentRefiner
 from .engine.quality_gate import SearchQualityGate, SearchMetaLearner
 from .engine.llm_providers import AbstractLLMProvider, create_llm_provider
 from .engine.embedding_generator import (
+    EmbeddingGenerator,
     create_embedding_provider,
     get_embedding_generator,
 )
 from .multimodal import VisionModal, get_multimodal_processor
-from .persistence import get_persistence, FlamehavenPersistence
+from .persistence import FlamehavenPersistence, VectorFile, get_persistence
 from .storage import MemoryMetadataStore, create_metadata_store
 from .vector_store import create_vector_store
 from ._ingest import IngestMixin
@@ -31,6 +32,31 @@ from ._search_local import LocalSearchMixin
 from ._search_cloud import CloudSearchMixin
 
 logger = logging.getLogger(__name__)
+
+
+class _SavedVectors:
+    """Vectors while the stores are loaded: from the file, else computed."""
+
+    def __init__(self, file: Optional[VectorFile], generator: Any) -> None:
+        self._file = file
+        self._generator = generator
+        self._saved = file.read() if file else {}
+        self._used: Dict[bytes, Any] = {}
+
+    def generate(self, text: str) -> Any:
+        if self._file is None:
+            return self._generator.generate(text)
+        key = VectorFile.key(text)
+        vector = self._saved.get(key)
+        if vector is None:
+            vector = self._generator.generate(text)
+        self._used[key] = vector
+        return vector
+
+    def tidy(self) -> None:
+        """Leave in the file what the stores need, no more and no less."""
+        if self._file and self._used.keys() != self._saved.keys():
+            self._file.write(self._used.items(), append=False)
 
 
 class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
@@ -172,6 +198,14 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
 
         if not self._use_native_client and "default" not in self.stores:
             self.create_store("default")
+
+        # Only for the built-in vectors: another provider may answer with a
+        # substitute, which must not be kept
+        self._vector_file: Optional[VectorFile] = None
+        if self._persistence and type(self.embedding_generator) is EmbeddingGenerator:
+            self._vector_file = self._persistence.vector_file(
+                self.embedding_generator.MODEL_ID, self.embedding_generator.vector_dim
+            )
 
         # Restore persisted stores on startup (if PERSIST_PATH is set)
         if self._persistence and not self._use_native_client:
@@ -334,13 +368,17 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
     # ── Persistence helpers ────────────────────────────────────────────────────
 
     def _inject_into_chronos(
-        self, uri: str, doc: Dict[str, Any], store_name: str = ""
+        self,
+        uri: str,
+        doc: Dict[str, Any],
+        store_name: str = "",
+        vectors: Optional["_SavedVectors"] = None,
     ) -> None:
-        """Generate embedding for doc content and inject into ChronosGrid."""
+        """Inject the doc with the vector of its content into ChronosGrid."""
         content = (doc.get("content") or "")[:2000]
         if not content:
             return
-        vec = self.embedding_generator.generate(content)
+        vec = (vectors or self.embedding_generator).generate(content)
         if uri:
             essence = {
                 "file_name": doc.get("title", ""),
@@ -350,7 +388,12 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
             }
             self.chronos_grid.inject_essence(uri, essence, vec)
 
-    def _restore_store_docs(self, store_name: str, docs: List[Dict[str, Any]]) -> int:
+    def _restore_store_docs(
+        self,
+        store_name: str,
+        docs: List[Dict[str, Any]],
+        vectors: Optional["_SavedVectors"] = None,
+    ) -> int:
         """Merge persisted docs into _local_store_docs; return count added."""
         existing = self._local_store_docs.setdefault(store_name, [])
         existing_uris = {d.get("uri") for d in existing}
@@ -361,18 +404,23 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
                 existing.append(doc)
                 existing_uris.add(uri)
                 resolved_uri = uri or doc.get("metadata", {}).get("file_path", "")
-                self._inject_into_chronos(resolved_uri, doc, store_name)
+                self._inject_into_chronos(resolved_uri, doc, store_name, vectors)
                 added += 1
         return added
 
-    def _restore_store_atoms(self, store_name: str, atoms: Dict[str, Any]) -> int:
+    def _restore_store_atoms(
+        self,
+        store_name: str,
+        atoms: Dict[str, Any],
+        vectors: Optional["_SavedVectors"] = None,
+    ) -> int:
         """Merge persisted atoms into _atom_store_docs; return count added."""
         atom_map = self._atom_store_docs.setdefault(store_name, {})
         added = 0
         for atom_uri, atom in atoms.items():
             if atom_uri not in atom_map:
                 atom_map[atom_uri] = atom
-                self._inject_into_chronos(atom_uri, atom, store_name)
+                self._inject_into_chronos(atom_uri, atom, store_name, vectors)
                 added += 1
         return added
 
@@ -385,6 +433,7 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
             return 0
 
         total_restored = 0
+        vectors = _SavedVectors(self._vector_file, self.embedding_generator)
         for store_name in self._persistence.list_persisted_stores():
             docs, atoms = self._persistence.load_store(store_name)
             if not self._persistence.has_store(store_name):  # unreadable, set aside
@@ -393,9 +442,10 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
             if store_name not in self.stores:
                 self.create_store(store_name)
 
-            total_restored += self._restore_store_docs(store_name, docs)
-            total_restored += self._restore_store_atoms(store_name, atoms)
+            total_restored += self._restore_store_docs(store_name, docs, vectors)
+            total_restored += self._restore_store_atoms(store_name, atoms, vectors)
             self._bm25_dirty.add(store_name)
+        vectors.tidy()
 
         if total_restored > 0:
             logger.info(

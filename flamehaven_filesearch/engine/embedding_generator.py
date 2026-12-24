@@ -13,6 +13,7 @@ import math
 import os
 import re
 import threading
+from collections import Counter
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -27,6 +28,10 @@ except ImportError:
     logger.warning("NumPy not found. Using pure Python fallback.")
 
 
+# Only texts with Chinese characters or Japanese kana are split by language
+_HAN_OR_KANA = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+
+
 @lru_cache(maxsize=65536)
 def _hash_feature(feature: str, dim: int) -> Tuple[int, float]:
     """
@@ -39,6 +44,14 @@ def _hash_feature(feature: str, dim: int) -> Tuple[int, float]:
     idx = int.from_bytes(h[:4], "big") % dim
     sign = 1.0 if int.from_bytes(h[4:8], "big") % 2 == 0 else -1.0
     return idx, sign
+
+
+@lru_cache(maxsize=65536)
+def _gram_slot(gram: str, dim: int) -> int:
+    """Position of a character n-gram; the negative ones follow the positive ones."""
+    # The same numbers as in _hash_feature, taken in one step
+    head = int.from_bytes(hashlib.sha256(f"c:{gram}".encode()).digest()[:8], "big")
+    return (head >> 32) % dim + dim * (head & 1)
 
 
 class EmbeddingGenerator:
@@ -60,6 +73,8 @@ class EmbeddingGenerator:
     VECTOR_DIM = 384
     MAX_TEXT_LENGTH = 512
     CACHE_SIZE = 1024
+    # Vectors are kept on disk under this name: change it with the vectors
+    MODEL_ID = f"dsp2-{MAX_TEXT_LENGTH}"
 
     # Feature engineering (SIDRCE optimization)
     CHAR_NGRAM_RANGE = (3, 5)  # 3-5 grams for robustness
@@ -111,30 +126,32 @@ class EmbeddingGenerator:
 
         Returns list of (feature, weight) tuples.
         """
-        from .lang_processor import tokenize
-
-        features = []
-
-        # 1. Word tokens (semantic anchors) — language-aware
-        if self.USE_WORD_TOKENS:
-            words = tokenize(text, lang)
-            for word in words:
-                if len(word) > 1:  # Skip single chars
-                    features.append((f"w:{word}", self.WORD_WEIGHT))
+        # 1. Word tokens (semantic anchors), language-aware
+        features = self._word_features(text, lang)
 
         # 2. Character n-grams (morphological resilience)
-        min_n, max_n = self.CHAR_NGRAM_RANGE
-        padded = f" {text} "
-
-        for n in range(min_n, max_n + 1):
-            if len(padded) < n:
-                continue
-            for i in range(len(padded) - n + 1):
-                gram = padded[i : i + n]
-                if gram.strip():  # Skip pure whitespace
-                    features.append((f"c:{gram}", self.CHAR_WEIGHT))
+        features += [(f"c:{gram}", self.CHAR_WEIGHT) for gram in self._grams(text)]
 
         return features
+
+    def _word_features(self, text: str, lang: str = None) -> List[tuple]:
+        from .lang_processor import tokenize
+
+        if not self.USE_WORD_TOKENS:
+            return []
+        words = tokenize(text, lang)
+        return [(f"w:{word}", self.WORD_WEIGHT) for word in words if len(word) > 1]
+
+    def _grams(self, text: str) -> List[str]:
+        """Character n-grams that are not only whitespace."""
+        min_n, max_n = self.CHAR_NGRAM_RANGE
+        padded = f" {text} "
+        return [
+            gram
+            for n in range(min_n, max_n + 1)
+            for gram in [padded[i : i + n] for i in range(len(padded) - n + 1)]
+            if not gram.isspace()
+        ]
 
     @staticmethod
     def _l2_normalize(values: List[float]) -> Any:
@@ -163,11 +180,15 @@ class EmbeddingGenerator:
         vector = [0.0] * self.VECTOR_DIM
 
         # Signed feature hashing (SIDRCE core algorithm)
-        for feature, weight in self._extract_features(text, lang=lang):
+        for feature, weight in self._word_features(text, lang=lang):
             idx, sign = _hash_feature(feature, self.VECTOR_DIM)
-
-            # Accumulate with weight
             vector[idx] += sign * weight
+
+        # Whole numbers, so counting first gives the same sums as adding one by one
+        slots = Counter(_gram_slot(gram, self.VECTOR_DIM) for gram in self._grams(text))
+        for slot, count in slots.items():
+            idx = slot % self.VECTOR_DIM
+            vector[idx] += (count if idx == slot else -count) * self.CHAR_WEIGHT
 
         return self._l2_normalize(vector)
 
@@ -202,13 +223,10 @@ class EmbeddingGenerator:
 
         self._cache_misses += 1
 
-        # Auto-detect language only for non-ASCII text (CJK routing).
-        # ASCII-only text skips langdetect to keep generation <1ms.
-        if lang is not None:
-            resolved_lang = lang
-        elif attuned.isascii():
-            resolved_lang = None
-        else:
+        # Detecting the language takes longer than the vector, and only Chinese and
+        # Japanese are split differently
+        resolved_lang = lang
+        if lang is None and _HAN_OR_KANA.search(attuned):
             resolved_lang = detect_language(attuned)
 
         # Generate vector

@@ -348,3 +348,52 @@ class TestSemanticFallback:
             "Reciprocal" in result["answer"]
             or result["answer"] != "No matching content found in stored files."
         )
+
+
+class TestPassageWithTheAnswer:
+    """The quoted part is the one that answers, not the first place of a word."""
+
+    @pytest.fixture
+    def searcher(self):
+        from flamehaven_filesearch import Config
+
+        return FlamehavenFileSearch(config=Config(api_key=None), allow_offline=True)
+
+    def test_part_with_most_words_of_the_question(self, searcher):
+        content = (
+            "The theory needed new tools. " * 30
+            + "Einstein learned the mathematics of curvature from Marcel Grossmann. "
+            + "Later work on the theory went on. " * 30
+        )
+        query = "who taught einstein curvature mathematics theory"
+        snippet = searcher._build_snippet(content, query)
+        assert "Marcel Grossmann" in snippet
+        assert len(snippet) <= 303
+
+    def test_no_half_words_at_the_ends(self, searcher):
+        content = "alphabet " * 100 + "TARGET " + "omega " * 100
+        words = searcher._build_snippet(content, "target").rstrip(".").split()
+        assert set(words) == {"alphabet", "TARGET", "omega"}
+
+    def test_the_found_word_is_never_cut_off(self, searcher):
+        content = "x" * 400 + " start " + "x" * 50 + "target" + "y" * 400
+        assert "target" in searcher._build_snippet(content, "target")
+
+    def test_other_forms_and_korean(self, searcher):
+        content = "filler " * 100 + "it was updated once per cycle"
+        assert "cycle" in searcher._build_snippet(content, "updates")
+        content = "\ub2e4\ub978 \ub9d0 " * 100 + "\uc6d4\ud504\ub78c\uc740 \uacc4\uc0b0"
+        assert "\uacc4\uc0b0" in searcher._build_snippet(
+            content, "\uc6d4\ud504\ub78c\uc758"
+        )
+
+    def test_first_document_is_quoted_in_full(self, searcher, tmp_path):
+        first = "The detector ran at 4 kelvin. " + "It took data for weeks. " * 25
+        second = "A detector is described. " + "Nothing else is said here. " * 60
+        for name, text in (("a.txt", first), ("b.txt", second)):
+            (tmp_path / name).write_text(text, encoding="utf-8")
+            searcher.upload_file(str(tmp_path / name))
+        answer = searcher.search("detector kelvin", search_mode="keyword")["answer"]
+        passages = answer.split("\n\n")
+        assert passages[0] == first.strip()
+        assert len(passages) == 2 and len(passages[1]) <= 303

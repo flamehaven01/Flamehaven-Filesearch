@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 from .engine.knowledge_atom import chunk_and_inject, inject_chunks
 from .guard import refuse_file
+from .persistence import VectorFile
 
 logger = logging.getLogger(__name__)
 _FILENAME_ALIAS_SPLIT_RE = re.compile(r"[\s._\-]+")
@@ -539,6 +540,13 @@ class IngestMixin:
             store_atoms.update(atoms)
             self._store_local_doc(store_name, doc)
             self._bm25_dirty.add(store_name)
+        if self._vector_file:
+            texts = [(atoms[v["glyph"]]["content"], v) for v in staged.items]
+            if content and file_vector and ext not in self._image_extensions():
+                texts.append((content, file_vector))
+            self._vector_file.write(
+                [(VectorFile.key(t[:2000]), v["vector_essence"]) for t, v in texts]
+            )
         logger.info("Stored file locally: %s", file_path)
 
         result = {

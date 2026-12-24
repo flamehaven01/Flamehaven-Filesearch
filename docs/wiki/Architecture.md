@@ -145,7 +145,8 @@ dimensions, see [Gravitas_DSP_Engine.md](Gravitas_DSP_Engine.md).
 - **Chronos-Grid** holds the vectors in memory, as `int8` (384 bytes each), separately
   for each store. Everything a search needs is in memory.
 - **`PERSIST_PATH`**: each store is written as one JSON file after every upload.
-  Vectors are generated again at the start.
+  New vectors are added to one `vectors-<version>.bin` for all stores; those that are
+  missing at the start are generated again.
 - **PostgreSQL** (`POSTGRES_ENABLED`) replaces the files; with
   `VECTOR_BACKEND=postgres` the database also compares the vectors (pgvector).
 - API keys and usage are kept in two SQLite databases in `data/`.

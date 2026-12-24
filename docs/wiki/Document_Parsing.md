@@ -92,6 +92,16 @@ Falls back to comma on detection failure. Returns tab-separated rows.
 
 ---
 
+## Words in PDFs
+
+Words are stored as they were written, not as they were printed: a word cut at the end
+of a line is joined (`Gross-` / `mann`), except if the document also has it with a hyphen;
+signs such as the one for "fi" become letters; and the words of PDFs from Google Docs,
+which often have no real spaces between them, are kept apart. Documents uploaded with
+v1.7.0 or older keep their old text until they are uploaded again.
+
+---
+
 ## Hidden Text
 
 Text that a reader of the file cannot see is not indexed, because it can carry

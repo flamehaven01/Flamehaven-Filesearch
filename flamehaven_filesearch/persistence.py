@@ -11,7 +11,7 @@ Design principles:
   • Opt-in via PERSIST_PATH env var (or Config.persist_path)
   • Zero new dependencies (stdlib json + optional numpy for vectors)
   • Save after each upload (append-safe, atomic rename on POSIX)
-  • Load on startup: restore docs → regenerate embeddings → refill ChronosGrid
+  • Load on startup: restore docs → read or compute the vectors → refill ChronosGrid
   • No lock files — single-process use case (run one worker: with more, each
     process overwrites what the others saved)
   • A snapshot that cannot be read is renamed, never overwritten
@@ -31,17 +31,25 @@ File layout:
             {store_name}_docs.json     # list of main docs + chunk atoms;
                                         # characters unsafe in
                                         # file names are %XX-encoded
-        meta.json                       # store registry + schema version
+        vectors-{model}.bin             # vectors of the texts, only to start
+                                        # faster; made again if missing
 """
 
+import hashlib
 import json
 import logging
 import os
 import shutil
+import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import unquote
+
+try:
+    import numpy as np
+except ImportError:
+    np = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +179,10 @@ class FlamehavenPersistence:
 
     # ── Discovery ─────────────────────────────────────────────────────────────
 
+    def vector_file(self, model: str, dim: int) -> "Optional[VectorFile]":
+        """File with the vectors of the stored texts; None without NumPy."""
+        return VectorFile(self.root, model, dim) if np else None
+
     def has_store(self, store_name: str) -> bool:
         """Whether there is a snapshot of this store."""
         return self._store_file(store_name).exists()
@@ -196,6 +208,59 @@ class FlamehavenPersistence:
                     "[Persist] Failed to delete store '%s': %s", store_name, exc
                 )
         return False
+
+
+class VectorFile:
+    """
+    Vectors of the stored texts, so that a restart does not compute them again.
+
+    Only a copy: without the file, or for texts that are not in it, the vectors
+    are computed. Each row is the hash of a text and its vector. The name of the
+    file says how the vectors were made, so others are never read.
+    """
+
+    def __init__(self, root: Path, model: str, dim: int):
+        self.path = root / f"vectors-{model}.bin"
+        self._row = np.dtype([("key", "V16"), ("vector", "<f4", (dim,))])
+        self._lock = threading.Lock()
+        for other in root.glob("vectors-*.bin"):
+            if other != self.path:
+                other.unlink()
+
+    @staticmethod
+    def key(text: str) -> bytes:
+        data = text.encode("utf-8", "surrogatepass")
+        return hashlib.blake2b(data, digest_size=16).digest()
+
+    def read(self) -> Dict[bytes, Any]:
+        """Hash of a text -> its vector."""
+        try:
+            size = self.path.stat().st_size
+            whole = size - size % self._row.itemsize
+            if whole != size:  # stopped while writing: later rows must fit again
+                os.truncate(self.path, whole)
+            rows = np.fromfile(self.path, dtype=self._row)
+        except FileNotFoundError:
+            return {}
+        except OSError as exc:
+            logger.warning("[Persist] Vectors not read, computing them: %s", exc)
+            return {}
+        return {row["key"].tobytes(): row["vector"] for row in rows}
+
+    def write(self, vectors: Iterable[Tuple[bytes, Any]], append: bool = True) -> None:
+        """Add rows, or replace all of them."""
+        rows = np.array(list(vectors), dtype=self._row)
+        try:
+            with self._lock:
+                if append:
+                    with open(self.path, "ab") as f:
+                        f.write(rows.tobytes())
+                else:
+                    tmp = self.path.with_suffix(".tmp")
+                    tmp.write_bytes(rows.tobytes())
+                    os.replace(tmp, self.path)
+        except OSError as exc:
+            logger.warning("[Persist] Vectors not saved: %s", exc)
 
 
 # ── Module-level helpers ───────────────────────────────────────────────────────

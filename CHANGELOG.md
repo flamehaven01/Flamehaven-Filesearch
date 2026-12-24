@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+Found by using v1.7.0 with 216 real documents (papers, notes, long chat logs).
+
+### Changed
+
+- **The answer without a language model shows the passage that answers.** It was cut
+  around the first place of any word of the question, often in the middle of a word. Now
+  it is the part with most words of the question close together, whole words only: up to
+  800 characters of the first source and 300 of each other one, separated by empty lines.
+- **A restart takes seconds, not minutes, with many documents.** Vectors are kept in
+  `vectors-*.bin` in the `PERSIST_PATH` folder instead of being generated again. The first
+  start after the upgrade still generates them. The file can be deleted at any time.
+- Vectors are generated faster. They are the same as before.
+
+### Fixed
+
+- PDFs from Google Docs: words without a real space between them were stored as one long
+  word and not found.
+- PDFs: words cut at the end of a line and words with signs such as the one for "fi" were
+  not found. Upload the PDFs again to correct documents that are already stored.
+
+---
+
 ## [1.7.0] - 2026-12-24
 
 A release about trust: documents are treated as text from strangers, keys can be limited

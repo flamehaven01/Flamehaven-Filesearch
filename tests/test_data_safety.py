@@ -1,5 +1,6 @@
 """Saved stores survive bad files and odd names; updates leave no old text."""
 
+import hashlib
 import json
 import logging
 
@@ -7,6 +8,7 @@ import pytest
 
 from flamehaven_filesearch import FlamehavenFileSearch
 from flamehaven_filesearch.config import Config
+from flamehaven_filesearch.engine.embedding_generator import EmbeddingGenerator
 from flamehaven_filesearch.persistence import FlamehavenPersistence
 
 LONG = "The parking garage on Elm street closes at nine every evening. " * 30
@@ -238,3 +240,80 @@ def test_old_file_name_with_percent_does_not_replace_another_store(tmp_path):
         assert sorted(opened.list_persisted_stores()) == ["a b", "a%20b"]
         assert opened.load_store("a b")[0][0]["content"] == "one"
         assert opened.load_store("a%20b")[0][0]["content"] == "two"
+
+
+class TestVectorsAfterRestart:
+    """A restart reads the vectors instead of computing them again."""
+
+    TEXT = "Paper {0}: the detector was cooled to {0} kelvin during the run. "
+
+    def _filled(self, tmp_path):
+        fs = _open(tmp_path / "data")
+        for i in range(3):
+            text = self.TEXT.format(i) * 40
+            fs.upload_file(_write(tmp_path, f"paper{i}.txt", text), "s1")
+        return fs
+
+    def _restart(self, tmp_path, monkeypatch):
+        """The searcher after a restart and the texts it computed vectors for."""
+        computed = []
+        real = EmbeddingGenerator.generate
+
+        def generate(self, text, lang=None):
+            computed.append(text)
+            return real(self, text, lang)
+
+        with monkeypatch.context() as m:
+            m.setattr(EmbeddingGenerator, "generate", generate)
+            fs = _open(tmp_path / "data")
+        return fs, computed
+
+    @staticmethod
+    def _found(fs):
+        got = fs.search("detector cooled 2 kelvin", "s1", search_mode="semantic")
+        return got["answer"], got["sources"]
+
+    def _file(self, tmp_path):
+        (path,) = (tmp_path / "data").glob("vectors-*.bin")
+        return path
+
+    def test_nothing_is_computed_again(self, tmp_path, monkeypatch):
+        before = self._found(self._filled(tmp_path))
+        fs, computed = self._restart(tmp_path, monkeypatch)
+        assert computed == []
+        assert self._found(fs) == before
+
+    @pytest.mark.parametrize("damage", ["missing", "cut off", "other model"])
+    def test_a_bad_file_only_costs_time(self, tmp_path, monkeypatch, damage):
+        before = self._found(self._filled(tmp_path))
+        path = self._file(tmp_path)
+        if damage == "cut off":
+            path.write_bytes(path.read_bytes()[:-10])
+        else:
+            path.rename(path.with_name("vectors-other.bin"))
+            if damage == "missing":
+                path.with_name("vectors-other.bin").unlink()
+        fs, computed = self._restart(tmp_path, monkeypatch)
+        assert len(computed) == (1 if damage == "cut off" else len(set(computed)))
+        assert computed and self._found(fs) == before
+        _, computed = self._restart(tmp_path, monkeypatch)
+        assert computed == []
+        assert self._file(tmp_path) == path
+
+    def test_deleted_text_leaves_no_vector(self, tmp_path, monkeypatch):
+        fs = self._filled(tmp_path)
+        size = self._file(tmp_path).stat().st_size
+        fs.delete_store("s1")
+        self._restart(tmp_path, monkeypatch)
+        assert size > 0
+        assert self._file(tmp_path).stat().st_size == 0
+
+    def test_model_id_changes_with_the_vectors(self):
+        """If this fails, change MODEL_ID: saved vectors would be mixed with others."""
+        text = "Caf\u00e9 prices, \ud55c\uad6d\uc5b4 and 3.14 in one_line/path. " * 20
+        vector = EmbeddingGenerator().generate(text)
+        digest = hashlib.sha256((vector * 1000).round().astype("<i4").tobytes())
+        assert (EmbeddingGenerator.MODEL_ID, digest.hexdigest()[:16]) == (
+            "dsp2-512",
+            "7d5f60fe5971b0e8",
+        )

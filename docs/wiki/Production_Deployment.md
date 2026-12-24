@@ -169,7 +169,8 @@ VISION_PROVIDER=auto
 - **Documents**: Back up the `PERSIST_PATH` folder (`/srv/flamehaven/data` above).
   A file there that cannot be read at startup is kept as
   `*.unreadable-<time>` and reported in the log as an error; the store starts
-  empty.
+  empty. `vectors-*.bin` need not be in the backup: without it the first start
+  takes longer.
 - **Configuration**: Store `.env.production` in secure secret manager.
 - **Rotation**: Regenerate Gemini API key every 90 days. Update secrets via
   CI/CD pipeline.
