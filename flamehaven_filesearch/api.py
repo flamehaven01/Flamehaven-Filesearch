@@ -15,7 +15,6 @@ FastAPI server with:
 - pgvector maintenance operations
 """
 
-import ipaddress
 import logging
 import os
 import shutil
@@ -23,9 +22,16 @@ import tempfile
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Literal, Optional
 
-import psutil
+try:
+    import fastapi  # noqa: F401
+    import psutil
+    import slowapi  # noqa: F401
+except ImportError as e:
+    raise ImportError(
+        "The server needs more packages: pip install flamehaven-filesearch[api]"
+    ) from e
 from fastapi import (
     Depends,
     FastAPI,
@@ -42,6 +48,7 @@ from fastapi.exception_handlers import (
 )
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -53,13 +60,14 @@ from . import batch_routes
 from .admin_routes import router as admin_router
 from .ws_routes import router as ws_router
 from . import ws_routes as _ws_routes
-from .auth import APIKeyInfo
+from .auth import APIKeyInfo, KeyDatabaseError
 from .batch_routes import router as batch_router
-from .cache import get_all_cache_stats
+from .cache import get_all_cache_stats, register_search_cache
 from .config import Config
 from .core import FlamehavenFileSearch
 from .dashboard import router as dashboard_router
 from .exceptions import (
+    FileProcessingError,
     FileSearchException,
     ServiceUnavailableError,
     exception_to_response,
@@ -67,15 +75,24 @@ from .exceptions import (
 from .logging_config import setup_development_logging, setup_json_logging
 from .metrics import MetricsCollector, get_metrics_content_type, get_metrics_text
 from .middlewares import (
+    BodyLimitMiddleware,
     CORSHeadersMiddleware,
     RequestIDMiddleware,
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
     get_request_id,
 )
-from .security import get_current_api_key, optional_api_key
+from .security import (
+    get_current_api_key,
+    is_local_request,
+    may_use_store,
+    optional_api_key,
+    require_permission,
+    require_store,
+)
 from . import __version__ as _VERSION
 from .usage_middleware import UsageTrackingMiddleware
+from .usage_tracker import usage_tracking_enabled
 from .validators import (
     FileSizeValidator,
     ImageValidator,
@@ -113,23 +130,13 @@ _UPLOAD_SINGLE_RATE: str = os.getenv("UPLOAD_RATE_LIMIT", "10/minute")
 _UPLOAD_MULTI_RATE: str = os.getenv("UPLOAD_MULTI_RATE_LIMIT", "5/minute")
 _SEARCH_RATE: str = os.getenv("SEARCH_RATE_LIMIT", "100/minute")
 
+# A shorter FAS_API_KEY could be guessed
+_MIN_FAS_KEY_LENGTH = 16
+
 
 def _metrics_enabled() -> bool:
     value = os.getenv("FLAMEHAVEN_METRICS_ENABLED", "")
     return value.strip().lower() in {"1", "true", "yes", "on"}
-
-
-def _is_internal_request(request: Request) -> bool:
-    if not request.client:
-        return False
-    host = request.client.host
-    if host in {"127.0.0.1", "::1", "localhost"}:
-        return True
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    return ip.is_private or ip.is_loopback
 
 
 def _normalize_vector_backend(value: Optional[str]) -> Optional[str]:
@@ -147,8 +154,8 @@ def _normalize_vector_backend(value: Optional[str]) -> Optional[str]:
 
 
 def _enforce_metrics_access(request: Request, api_key: Optional[APIKeyInfo]) -> None:
-    # Internal loopback requests (dashboard, dev tools) always allowed
-    if _is_internal_request(request):
+    # The dashboard and tools on the same computer need no key
+    if is_local_request(request):
         return
     # External requests require METRICS_ENABLED AND admin permission
     if not _metrics_enabled():
@@ -215,6 +222,13 @@ async def custom_rate_limit_handler(request: Request, exc: RateLimitExceeded):
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, custom_rate_limit_handler)
 
+
+@app.exception_handler(KeyDatabaseError)
+async def key_database_error_handler(request: Request, exc: KeyDatabaseError):
+    """Not a wrong key: the client should try again"""
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
 # Add middlewares (order matters!)
 app.add_middleware(RequestLoggingMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
@@ -223,13 +237,27 @@ app.add_middleware(CORSHeadersMiddleware)
 
 # Add usage tracking middleware
 # Enabled by default, can be disabled via USAGE_TRACKING_ENABLED=false
-usage_tracking_enabled = os.getenv("USAGE_TRACKING_ENABLED", "true").lower() in {
-    "1",
-    "true",
-    "yes",
-    "on",
-}
-app.add_middleware(UsageTrackingMiddleware, enabled=usage_tracking_enabled)
+app.add_middleware(UsageTrackingMiddleware, enabled=usage_tracking_enabled())
+
+
+def _body_limit(path: str) -> int:
+    """Bytes a request to this path may have; form fields count too."""
+    config = Config.from_env()
+    several = path in ("/api/upload/multiple", "/upload-multiple")
+    megabytes = (
+        config.max_request_size_mb
+        if several
+        else max(config.max_file_size_mb, config.multimodal_image_max_mb) + 1
+    )
+    return megabytes * 1024 * 1024
+
+
+async def _has_known_key(request: Request) -> bool:
+    return await optional_api_key(request) is not None
+
+
+# Added last, so it is the first to see a request
+app.add_middleware(BodyLimitMiddleware, limit_for=_body_limit, is_known=_has_known_key)
 
 # Include routers (API key management, batch search, dashboard)
 app.include_router(admin_router)
@@ -243,7 +271,10 @@ try:
     from pathlib import Path
     from fastapi.staticfiles import StaticFiles
 
+    # In the source tree, or where an installed package has it
     _frontend_path = Path(__file__).parent.parent / "frontend" / "dashboard"
+    if not _frontend_path.exists():
+        _frontend_path = Path(__file__).parent / "_dashboard"
     if _frontend_path.exists():
         app.mount(
             "/dashboard",
@@ -251,7 +282,8 @@ try:
             name="dashboard",
         )
 except Exception as _e:  # pragma: no cover
-    pass  # Static serving is optional — API still works without it
+    # Static serving is optional — API still works without it
+    logger.warning("Dashboard pages are not served: %s", _e)
 
 
 # Global instances
@@ -273,7 +305,7 @@ class SearchRequest(BaseModel):
     temperature: Optional[float] = Field(
         None, description="Model temperature", ge=0.0, le=2.0
     )
-    search_mode: str = Field(
+    search_mode: Literal["keyword", "semantic", "hybrid"] = Field(
         default="keyword", description="Search mode: 'keyword', 'semantic', or 'hybrid'"
     )
     vector_backend: Optional[str] = Field(
@@ -306,10 +338,9 @@ class SearchResponse(BaseModel):
     search_confidence: Optional[float] = None
     exact_note_match: Optional[bool] = None
     low_confidence: Optional[bool] = None
-    # Discriminator: consumers MUST NOT compare search_confidence numerically
-    # across derivations. "rank_divergence" = raw_rrf * agreement_factor
-    # (hybrid/_local_search). "path_heuristic" = fixed bucket by retrieval path
-    # (provider RAG, _provider_search). Absent when confidence is None.
+    # How search_confidence was found: "word_coverage" = share of the question's
+    # words in the best passage of the first source, "vector_similarity" = cosine of
+    # the best hit (multimodal search). Absent when confidence is None.
     confidence_method: Optional[str] = None
 
 
@@ -323,6 +354,10 @@ class UploadResponse(BaseModel):
     size_mb: Optional[float] = None
     message: Optional[str] = None
     request_id: Optional[str] = None
+    # True if the same content is already in the store under this name
+    deduplicated: Optional[bool] = None
+    # Whether the store is on disk; None if PERSIST_PATH is not set
+    persisted: Optional[bool] = None
 
 
 class MultipleUploadResponse(BaseModel):
@@ -372,31 +407,10 @@ class MetricsResponse(BaseModel):
     prometheus: Optional[dict] = None
 
 
-class ErrorResponse(BaseModel):
-    """Standardized error response"""
-
-    error: str
-    message: str
-    status_code: int
-    details: Optional[dict] = None
-    request_id: Optional[str] = None
-    timestamp: str
-
-
-def _seed_default_store(fs: "FlamehavenFileSearch") -> None:
-    """Create the default store and insert a bootstrap doc if the store is empty."""
+def _create_default_store(fs: "FlamehavenFileSearch") -> None:
+    """Create the store that is used when a request names none."""
     try:
         fs.create_store("default")
-        if not getattr(fs, "_use_native_client", False):
-            docs = fs._local_store_docs.setdefault("default", [])
-            if not docs:
-                docs.append(
-                    {
-                        "title": "bootstrap.txt",
-                        "uri": "local://bootstrap.txt",
-                        "content": "Flamehaven Filesearch default store bootstrap document.",
-                    }
-                )
     except Exception as exc:  # pragma: no cover
         logger.warning("Unable to create default store: %s", exc)
 
@@ -405,8 +419,13 @@ def _init_searcher(config: Config) -> "Optional[FlamehavenFileSearch]":
     """Create FlamehavenFileSearch, seed the default store, and wire sub-routers."""
     try:
         fs = FlamehavenFileSearch(config=config, allow_offline=True)
-        logger.info("FLAMEHAVEN FileSearch v1.4.0 initialized successfully")
-        _seed_default_store(fs)
+        logger.info("FLAMEHAVEN FileSearch v%s initialized successfully", _VERSION)
+        if not config.persist_path:
+            logger.warning(
+                "PERSIST_PATH is not set: all uploaded documents are lost when "
+                "the server stops"
+            )
+        _create_default_store(fs)
         batch_routes.set_searcher(fs)
         _ws_routes.set_searcher(fs)
         return fs
@@ -457,13 +476,31 @@ def initialize_services(force: bool = False) -> None:
     config = Config.from_env()
     searcher = _init_searcher(config)
     search_cache = _init_cache(config)
+    register_search_cache(search_cache)
     _init_metrics()
     # Ensure the configured FAS_API_KEY survives restarts (P1-2 fix).
-    fas_key = os.getenv("FAS_API_KEY", "")
-    if fas_key.startswith("sk_live_"):
+    fas_key = os.getenv("FAS_API_KEY", "").strip()
+    if len(fas_key) >= _MIN_FAS_KEY_LENGTH:
         from .auth import bootstrap_api_key
 
         bootstrap_api_key(fas_key)
+    elif fas_key:
+        logger.error(
+            "FAS_API_KEY ignored: shorter than %d characters", _MIN_FAS_KEY_LENGTH
+        )
+
+
+# Counts changes to the index, so that a search that began before a change does
+# not put its outdated answer in the cache
+_index_version = 0
+
+
+def _index_changed() -> None:
+    """Forget all cached answers. Call after every upload and store deletion."""
+    global _index_version
+    _index_version += 1
+    if search_cache:
+        search_cache.invalidate()
 
 
 # Helper functions
@@ -506,13 +543,15 @@ def get_system_info() -> dict:
 # Health check endpoint
 @app.get("/health", response_model=HealthResponse, tags=["Health"])
 @limiter.limit("100/minute")
-async def health_check(request: Request):
+async def health_check(request: Request, response: Response):
     """
     Enhanced health check endpoint with system information
 
     Returns:
-        Detailed service health status
+        Detailed service health status; HTTP 503 if searching is not possible
     """
+    if not searcher:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     uptime = time.time() - startup_time
 
     llm_provider = searcher.config.llm_provider if searcher else None
@@ -544,14 +583,24 @@ async def upload_single_file(
     request: Request,
     file: UploadFile = File(..., description="File to upload"),
     store: str = Form(default="default", description="Store name"),
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    path: Optional[str] = Form(
+        default=None,
+        max_length=1000,
+        description="Identifies the document in the store, e.g. docs/README.md. "
+        "Default: the file name",
+    ),
+    api_key: APIKeyInfo = Depends(require_permission("upload")),
 ):
     """
     Upload a single file to a store (Rate limited: 10/min)
 
+    Uploading again with the same path (or, without path, the same file name)
+    replaces the document.
+
     Args:
         file: File to upload (max 50MB)
         store: Store name (creates if doesn't exist)
+        path: Keeps files with the same name apart
 
     Returns:
         Upload result with status and file info
@@ -563,6 +612,7 @@ async def upload_single_file(
     """
     request_id = get_request_id(request)
     start_time = time.time()
+    require_store(api_key, store)
 
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
@@ -592,7 +642,15 @@ async def upload_single_file(
         logger.info(f"[{request_id}] Uploaded file to temp: {file_path}")
 
         # Upload to searcher
-        result = searcher.upload_file(file_path, store_name=store)
+        result = await run_in_threadpool(
+            searcher.upload_file,
+            file_path,
+            store_name=store,
+            source_path=path or validated_filename,
+        )
+        if result["status"] == "error":
+            raise FileProcessingError(result["message"], validated_filename)
+        _index_changed()
         result["request_id"] = request_id
         result["filename"] = validated_filename
 
@@ -641,6 +699,10 @@ def _save_upload_file(file, temp_dir: str, config, request_id: str):
         )
 
         file_path = os.path.join(temp_dir, validated_filename)
+        if os.path.exists(file_path):
+            raise FileProcessingError(
+                "Another file in this request has the same name", validated_filename
+            )
         with open(file_path, "wb") as fh:
             shutil.copyfileobj(file.file, fh)
 
@@ -664,10 +726,11 @@ async def upload_single_file_legacy(
     request: Request,
     file: UploadFile = File(..., description="File to upload"),
     store: str = Form(default="default", description="Store name"),
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    path: Optional[str] = Form(default=None, max_length=1000),
+    api_key: APIKeyInfo = Depends(require_permission("upload")),
 ):
     """Legacy compatibility endpoint that proxies to /api/upload/single."""
-    return await upload_single_file(request, file, store, api_key)
+    return await upload_single_file(request, file, store, path, api_key)
 
 
 @app.post("/api/upload/multiple", response_model=MultipleUploadResponse, tags=["Files"])
@@ -676,7 +739,7 @@ async def upload_multiple_files(
     request: Request,
     files: List[UploadFile] = File(..., description="Files to upload"),
     store: str = Form(default="default", description="Store name"),
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("upload")),
 ):
     """
     Upload multiple files to a store (Rate limited: 5/min)
@@ -692,15 +755,14 @@ async def upload_multiple_files(
         ServiceUnavailableError: If service not initialized
     """
     request_id = get_request_id(request)
+    require_store(api_key, store)
 
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
 
     temp_dir = tempfile.mkdtemp()
-    file_paths = []
     results = []
-    successful = 0
-    failed = 0
+    saved = []  # (entry of results, path in temp_dir)
 
     try:
         config = Config.from_env()
@@ -709,17 +771,31 @@ async def upload_multiple_files(
             result, saved_path = _save_upload_file(file, temp_dir, config, request_id)
             results.append(result)
             if saved_path:
-                file_paths.append(saved_path)
-            else:
-                failed += 1
+                saved.append((result, saved_path))
 
-        logger.info("[%s] Saved %d files to temp", request_id, len(file_paths))
+        logger.info("[%s] Saved %d files to temp", request_id, len(saved))
 
         # Upload all valid files
-        if file_paths:
-            searcher.upload_files(file_paths, store_name=store)
-            successful = len(file_paths)
+        if saved:
+            uploads = await run_in_threadpool(
+                searcher.upload_files,
+                [file_path for _, file_path in saved],
+                store_name=store,
+                source_paths=[entry["filename"] for entry, _ in saved],
+            )
+            _index_changed()
+            for (entry, _), upload in zip(saved, uploads["results"]):
+                outcome = upload["result"]
+                if outcome["status"] == "error":
+                    entry.update(status="failed", error=outcome["message"])
+                    continue
+                entry["status"] = "success"
+                for key in ("message", "persisted", "deduplicated"):
+                    if key in outcome:
+                        entry[key] = outcome[key]
 
+        successful = sum(entry["status"] == "success" for entry in results)
+        failed = len(results) - successful
         response_payload = {
             "status": "success" if successful > 0 else "failed",
             "files": results,
@@ -752,7 +828,7 @@ async def upload_multiple_files_legacy(
     request: Request,
     files: List[UploadFile] = File(..., description="Files to upload"),
     store: str = Form(default="default", description="Store name"),
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("upload")),
 ):
     """Legacy compatibility endpoint that proxies to /api/upload/multiple."""
     return await upload_multiple_files(request, files, store, api_key)
@@ -764,7 +840,7 @@ async def upload_multiple_files_legacy(
 async def search(
     request: Request,
     search_request: SearchRequest,
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("search")),
 ):
     """
     Search files and get AI-generated answers (Rate limited: 100/min)
@@ -784,6 +860,7 @@ async def search(
     """
     request_id = get_request_id(request)
     start_time = time.time()
+    require_store(api_key, search_request.store_name)
 
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
@@ -801,6 +878,7 @@ async def search(
             "search_mode": search_request.search_mode,
             "vector_backend": vector_backend or "auto",
         }
+        index_version = _index_version
         cached_result = search_cache.get(
             validated_query, search_request.store_name, **cache_key_params
         )
@@ -829,7 +907,8 @@ async def search(
         MetricsCollector.record_cache_miss("search")
         logger.info(f"[{request_id}] Cache MISS for query: {validated_query[:50]}...")
 
-        result = searcher.search(
+        result = await run_in_threadpool(
+            searcher.search,
             query=validated_query,
             store_name=search_request.store_name,
             model=search_request.model,
@@ -853,15 +932,19 @@ async def search(
             MetricsCollector.record_error(
                 error_type="SearchError", endpoint="/api/search"
             )
-            status_code = (
-                404 if "not found" in result.get("message", "").lower() else 400
-            )
+            if result.get("provider_failed"):
+                status_code = status.HTTP_502_BAD_GATEWAY
+            elif "not found" in result.get("message", "").lower():
+                status_code = 404
+            else:
+                status_code = 400
             raise HTTPException(status_code=status_code, detail=result["message"])
 
         # Cache the successful result
-        search_cache.set(
-            validated_query, search_request.store_name, result, **cache_key_params
-        )
+        if index_version == _index_version:
+            search_cache.set(
+                validated_query, search_request.store_name, result, **cache_key_params
+            )
 
         # Record metrics
         duration = time.time() - start_time
@@ -921,13 +1004,14 @@ async def search_multimodal(
         None, description="Vector backend override: auto, memory, postgres, chronos"
     ),
     image: Optional[UploadFile] = File(None, description="Optional image file"),
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("search")),
 ):
     """
     Multimodal search combining text and optional image input.
     """
     request_id = get_request_id(request)
     start_time = time.time()
+    require_store(api_key, store_name)
 
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
@@ -950,7 +1034,8 @@ async def search_multimodal(
                 image.filename,
             )
 
-        result = searcher.search_multimodal(
+        result = await run_in_threadpool(
+            searcher.search_multimodal,
             query=validated_query,
             image_bytes=image_bytes,
             store_name=store_name,
@@ -974,8 +1059,10 @@ async def search_multimodal(
                 error_type="MultimodalSearchError",
                 endpoint="/api/search/multimodal",
             )
-            status_code = 400
-            raise HTTPException(status_code=status_code, detail=result["message"])
+            missing = "not found" in result.get("message", "").lower()
+            raise HTTPException(
+                status_code=404 if missing else 400, detail=result["message"]
+            )
 
         duration = time.time() - start_time
         results_count = len(result.get("sources", []))
@@ -1027,7 +1114,7 @@ async def search_get(
     vector_backend: Optional[str] = Query(
         None, description="Vector backend override: auto, memory, postgres, chronos"
     ),
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("search")),
 ):
     """
     Search files - GET method for simple queries (Rate limited: 100/min)
@@ -1054,7 +1141,7 @@ async def search_get(
 async def search_post_legacy(
     request: Request,
     search_request: SearchRequest,
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("search")),
 ):
     """Legacy compatibility endpoint that proxies to /api/search (POST)."""
     return await search(request, search_request, api_key)
@@ -1070,7 +1157,7 @@ async def search_get_legacy(
     vector_backend: Optional[str] = Query(
         None, description="Vector backend override: auto, memory, postgres, chronos"
     ),
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("search")),
 ):
     """Legacy compatibility endpoint that proxies to /api/search (GET)."""
     return await search_get(
@@ -1089,7 +1176,7 @@ async def search_get_legacy(
 async def create_store(
     request: Request,
     store_request: StoreRequest,
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("stores")),
 ):
     """
     Create a new file search store (Rate limited: 20/min)
@@ -1101,6 +1188,7 @@ async def create_store(
         Store resource name
     """
     request_id = get_request_id(request)
+    require_store(api_key, store_request.name)
 
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
@@ -1123,7 +1211,7 @@ async def create_store(
 async def create_store_legacy(
     request: Request,
     store_request: StoreRequest,
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("stores")),
 ):
     """Legacy compatibility endpoint that proxies to /api/stores."""
     return await create_store(request, store_request, api_key)
@@ -1145,7 +1233,11 @@ async def list_stores(
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
 
-    stores = searcher.list_stores()
+    stores = {
+        name: resource
+        for name, resource in searcher.list_stores().items()
+        if may_use_store(api_key, name)
+    }
     return {
         "status": "success",
         "count": len(stores),
@@ -1164,12 +1256,12 @@ async def list_stores_legacy(
     return await list_stores(request, api_key)
 
 
-@app.delete("/api/stores/{store_name}", tags=["Stores"])
+@app.delete("/api/stores/{store_name:path}", tags=["Stores"])
 @limiter.limit("20/minute")
 async def delete_store(
     request: Request,
     store_name: str,
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("stores")),
 ):
     """
     Delete a store (Rate limited: 20/min)
@@ -1181,11 +1273,13 @@ async def delete_store(
         Deletion result
     """
     request_id = get_request_id(request)
+    require_store(api_key, store_name)
 
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
 
-    result = searcher.delete_store(store_name)
+    result = await run_in_threadpool(searcher.delete_store, store_name)
+    _index_changed()
     result["request_id"] = request_id
 
     if result["status"] == "error":
@@ -1350,6 +1444,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
             "request_id": request_id,
             "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         },
+        headers=exc.headers,
     )
 
 
@@ -1416,14 +1511,15 @@ def main():
 
     # Check for --help
     if "--help" in sys.argv or "-h" in sys.argv:
-        print("FLAMEHAVEN FileSearch API Server v1.4.0")
+        print(f"FLAMEHAVEN FileSearch API Server v{_VERSION}")
         print("\nUsage: flamehaven-api [options]")
         print("\nOptions via environment variables:")
         print("  HOST=0.0.0.0        - Server host")
         print("  PORT=8000           - Server port")
-        print("  WORKERS=4           - Number of workers (production)")
+        print("  PERSIST_PATH=...    - Folder that keeps the documents (unset: lost)")
         print("  RELOAD=true         - Enable auto-reload (development)")
-        print("  GEMINI_API_KEY=...  - Google Gemini API key (required)")
+        print("  LLM_PROVIDER=gemini - gemini, openai, anthropic, ollama, ...")
+        print("  GEMINI_API_KEY=...  - Google Gemini API key (required for gemini)")
         print("\nExample:")
         print("  export GEMINI_API_KEY='your-key'")
         print("  flamehaven-api")
@@ -1449,12 +1545,18 @@ def main():
         return
 
     # Validate API key
-    if not os.getenv("GEMINI_API_KEY") and not os.getenv("GOOGLE_API_KEY"):
+    config = Config.from_env()
+    if config.llm_provider == "gemini" and not config.api_key:
         print("Error: GEMINI_API_KEY or GOOGLE_API_KEY must be set")
         print("Example: export GEMINI_API_KEY='your-api-key'")
         sys.exit(1)
 
-    print(f"Starting FLAMEHAVEN FileSearch API v1.4.0 on {host}:{port}")
+    if workers > 1:
+        # Each process would hold its own index and overwrite the others' files
+        print(f"Warning: WORKERS={workers} ignored: the index lives in one process")
+        workers = 1
+
+    print(f"Starting FLAMEHAVEN FileSearch API v{_VERSION} on {host}:{port}")
     print(f"Workers: {workers}, Reload: {reload}")
     print("\nEndpoints:")
     print(f"  - Docs:       http://{host}:{port}/docs")

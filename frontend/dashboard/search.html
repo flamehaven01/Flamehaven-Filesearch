@@ -41,6 +41,10 @@
     .source-card:hover { border-color: #137fec55; }
     textarea { scrollbar-width: thin; scrollbar-color: #324d67 transparent; }
   </style>
+  <script>
+    // Names of stores, files and keys come from users: escape before innerHTML.
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  </script>
 </head>
 <body class="bg-background-dark font-display text-text-main-dark">
 
@@ -56,7 +60,7 @@
           </div>
           <div class="flex flex-col">
             <span class="text-text-main-dark text-base font-bold">Filesearch Ops</span>
-            <span class="text-text-secondary-dark text-xs">v1.6.5</span>
+            <span class="text-text-secondary-dark text-xs">v1.7.0</span>
           </div>
         </div>
         <nav class="flex flex-col gap-1 mt-2">
@@ -310,12 +314,12 @@
             if (!isGemini && localName) localName.textContent = llmModel || provider;
 
             // Populate stores
-            const mResp = await fetch("/api/metrics").catch(() => null);
+            const mResp = await fetch("/api/metrics", { headers: localStorage.getItem(TOKEN_KEY) ? { Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY)}` } : {} }).catch(() => null);
             if (mResp && mResp.ok) {
               const m = await mResp.json();
               const storeEl = document.getElementById("store");
               if (storeEl && Array.isArray(m.stores) && m.stores.length > 0) {
-                storeEl.innerHTML = m.stores.map(s => `<option value="${s}">${s}</option>`).join("");
+                storeEl.innerHTML = m.stores.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
               }
             }
           }
@@ -410,9 +414,9 @@
             <div class="source-card rounded-lg border border-border-dark bg-[#111a22] p-4">
               <div class="flex items-center gap-2 mb-1">
                 <span class="material-symbols-outlined text-text-secondary-dark text-base">description</span>
-                <span class="text-white text-xs font-semibold">${s.title || s.uri || `Source ${i + 1}`}</span>
+                <span class="text-white text-xs font-semibold">${esc(s.title || s.uri || `Source ${i + 1}`)}</span>
               </div>
-              <p class="text-text-secondary-dark text-xs leading-relaxed">${s.content ? s.content.slice(0, 200) + (s.content.length > 200 ? "..." : "") : "No preview"}</p>
+              <p class="text-text-secondary-dark text-xs leading-relaxed">${esc(s.uri || "")}</p>
             </div>
           `).join("");
         } else {

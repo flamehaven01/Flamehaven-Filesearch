@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
@@ -12,6 +14,9 @@ from flamehaven_filesearch.batch_routes import (
     batch_search_status,
 )
 from flamehaven_filesearch.exceptions import FileSearchException
+
+
+KEY = SimpleNamespace(id="k", permissions=["search"])
 
 
 class FakeSearcher:
@@ -57,7 +62,7 @@ async def test_batch_search_parallel_orders_by_priority(monkeypatch):
         max_results=2,
     )
 
-    response = await batch_search(req, payload, api_key=None)
+    response = await batch_search(req, payload, api_key=KEY)
 
     assert response.status == "success"
     assert response.total_queries == 2

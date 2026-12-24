@@ -10,7 +10,13 @@ services:
       - "8000:8000"
     environment:
       # Set these in .env file or export before running
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      # Needed to create API keys (POST /api/admin/keys)
+      - FLAMEHAVEN_ADMIN_KEY=${FLAMEHAVEN_ADMIN_KEY}
+      - LLM_PROVIDER=${LLM_PROVIDER:-gemini}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - PERSIST_PATH=/app/data/index
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-50}
       - UPLOAD_TIMEOUT_SEC=${UPLOAD_TIMEOUT_SEC:-60}
       - DEFAULT_MODEL=${DEFAULT_MODEL:-gemini-2.5-flash}
@@ -18,11 +24,10 @@ services:
       - TEMPERATURE=${TEMPERATURE:-0.5}
       - MAX_SOURCES=${MAX_SOURCES:-5}
     volumes:
-      - ./uploads:/tmp/uploads
       - ./data:/app/data
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/health')"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -33,7 +38,3 @@ services:
 networks:
   flamehaven-network:
     driver: bridge
-
-volumes:
-  uploads:
-  data:

@@ -6,6 +6,8 @@ Extracted from core.py. Eliminates duplicated param/store/vector/driftlock block
 import logging
 from typing import Any, Dict, List, Optional
 
+from .guard import AnswerFilter, clean_text
+
 try:
     from google.genai import types as _google_genai_types
 except ImportError:  # pragma: no cover - optional dependency
@@ -35,16 +37,20 @@ class CloudSearchMixin:
         )
 
     def _ensure_store(self, store_name: str) -> Optional[Dict[str, Any]]:
-        """Auto-create store in local mode; return error dict in cloud mode."""
-        if store_name not in self.stores:
-            if not self._use_native_client:
-                self.create_store(store_name)
-            else:
-                return {
-                    "status": "error",
-                    "message": f"Store '{store_name}' not found. Create it first.",
-                }
-        return None
+        """Return an error dict if there is no such store.
+
+        Only the local default store is created when it is first used.
+        """
+        self._sync_from_database(store_name)
+        if store_name in self.stores:
+            return None
+        if store_name == "default" and not self._use_native_client:
+            self.create_store(store_name)
+            return None
+        return {
+            "status": "error",
+            "message": f"Store '{store_name}' not found. Create it first.",
+        }
 
     def _query_vector_backend(
         self, store_name: str, query_vec: Any, backend_choice: str
@@ -55,7 +61,18 @@ class CloudSearchMixin:
                 return self.vector_store.query(store_name, query_vec, top_k=5)
             except Exception as e:
                 logger.warning("Vector store query failed: %s", e)
-        return self.chronos_grid.seek_vector_resonance(query_vec, top_k=5)
+        return self._seek_store_vectors(store_name, query_vec, top_k=5)
+
+    def _seek_store_vectors(self, store_name: str, query_vec: Any, top_k: int) -> list:
+        """Nearest vectors of one store; all stores share the ChronosGrid."""
+        prefix = f"local://{store_name}"
+        with self._index_lock:
+            return self.chronos_grid.seek_vector_resonance(
+                query_vec,
+                top_k=top_k,
+                # the last part of a URI is quoted, so it holds no "/"
+                accept=lambda uri: uri.rpartition("/")[0] == prefix,
+            )
 
     def _driftlock_validate(self, answer: str) -> tuple:
         """Apply min/max length + banned term checks. Returns (answer, error_msg)."""
@@ -69,6 +86,17 @@ class CloudSearchMixin:
                 logger.error("Banned term detected: %s", term)
                 return "", f"Response contains banned term: {term}"
         return answer, ""
+
+    @staticmethod
+    def _filter_native(response: Any, query: str) -> str:
+        """The answer of Gemini's own search, without foreign addresses."""
+        try:
+            grounding = response.candidates[0].grounding_metadata
+            chunks = [c.retrieved_context.text for c in grounding.grounding_chunks]
+        except (IndexError, AttributeError, TypeError):
+            chunks = []
+        known = [query, *(text for text in chunks if isinstance(text, str))]
+        return AnswerFilter(known).whole(response.text or "")
 
     def _extract_grounding_sources(self, response: Any) -> List[Dict[str, str]]:
         """Pull grounding chunks from a Gemini response."""
@@ -130,6 +158,7 @@ class CloudSearchMixin:
         if err := self._ensure_store(store_name):
             return err
 
+        query = clean_text(query)
         intent = self.intent_refiner.refine_intent(query)
         refined = intent.refined_query
         logger.info("[>] Query: %s -> %s", query, refined)
@@ -150,25 +179,29 @@ class CloudSearchMixin:
                 temperature=temperature,
                 search_mode=search_mode,
                 intent=intent,
+                semantic_results=semantic_results,
             )
         if not self._use_native_client:
-            return self._local_search(
-                store_name=store_name,
-                query=refined,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                model=model,
-                intent_info=intent,
-                search_mode=search_mode,
-                semantic_results=semantic_results,
-                vector_backend=backend_choice,
-            )
+            with self._index_lock:
+                return self._local_search(
+                    store_name=store_name,
+                    query=refined,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    model=model,
+                    intent_info=intent,
+                    search_mode=search_mode,
+                    semantic_results=semantic_results,
+                    vector_backend=backend_choice,
+                )
 
         try:
             response = self._gemini_search_call(
-                store_name, refined, model, max_tokens, temperature
+                store_name, query, model, max_tokens, temperature
             )
-            answer, err_msg = self._driftlock_validate(response.text)
+            answer, err_msg = self._driftlock_validate(
+                self._filter_native(response, query)
+            )
             if err_msg:
                 return {"status": "error", "message": err_msg}
             sources = self._extract_grounding_sources(response)
@@ -210,17 +243,25 @@ class CloudSearchMixin:
         model, max_tokens, temperature = self._resolve_search_params(
             model, max_tokens, temperature
         )
+        if err := self._ensure_store(store_name):
+            raise ValueError(err["message"])
+        query = clean_text(query)
         intent = self.intent_refiner.refine_intent(query)
-        refined = intent.refined_query or query
+        refined = intent.refined_query
 
         if self._use_provider_rag and self._llm_provider:
-            docs = (
-                self._metadata_store.get_docs(store_name)
-                if self._metadata_store
-                else self._local_store_docs.get(store_name, [])
-            )[: self.config.max_sources]
-            prompt = self._build_rag_prompt(intent.refined_query, docs)
-            yield from self._llm_provider.stream(prompt, max_tokens, temperature)
+            hits = self._query_vector_backend(
+                store_name,
+                self.embedding_generator.generate(refined),
+                self._resolve_vector_backend(None),
+            )
+            with self._index_lock:
+                docs, _, _ = self._retrieve_for_prompt(
+                    store_name, refined, intent, "hybrid", hits
+                )
+            prompt = self._build_rag_prompt(query, docs)
+            answer = self._llm_provider.stream(prompt, max_tokens, temperature)
+            yield from AnswerFilter([prompt]).stream(answer)
             return
 
         if not self._use_native_client:
@@ -228,13 +269,10 @@ class CloudSearchMixin:
             yield result.get("answer", "")
             return
 
-        if store_name not in self.stores:
-            raise ValueError(f"Store '{store_name}' not found")
-
         try:
-            for chunk in self.client.models.generate_content_stream(
+            answer = self.client.models.generate_content_stream(
                 model=model,
-                contents=refined,
+                contents=query,
                 config=_google_genai_types.GenerateContentConfig(
                     tools=[
                         _google_genai_types.Tool(
@@ -247,9 +285,9 @@ class CloudSearchMixin:
                     temperature=temperature,
                     response_modalities=["TEXT"],
                 ),
-            ):
-                if chunk.text:
-                    yield chunk.text
+            )
+            pieces = (chunk.text for chunk in answer if chunk.text)
+            yield from AnswerFilter([query]).stream(pieces)
         except Exception as exc:
             logger.error("Stream search failed: %s", exc)
             raise
@@ -274,6 +312,7 @@ class CloudSearchMixin:
         if err := self._ensure_store(store_name):
             return err
 
+        query = clean_text(query)
         intent = self.intent_refiner.refine_intent(query)
         refined = intent.refined_query
         logger.info("[>] Multimodal query: %s", refined)
@@ -290,17 +329,18 @@ class CloudSearchMixin:
         )
 
         if not self._use_native_client:
-            result = self._local_search(
-                store_name=store_name,
-                query=refined,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                model=model,
-                intent_info=intent,
-                search_mode="multimodal",
-                semantic_results=semantic_results,
-                vector_backend=backend_choice,
-            )
+            with self._index_lock:
+                result = self._local_search(
+                    store_name=store_name,
+                    query=refined,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    model=model,
+                    intent_info=intent,
+                    search_mode="multimodal",
+                    semantic_results=semantic_results,
+                    vector_backend=backend_choice,
+                )
             result["multimodal"] = {
                 "image_provided": bool(image_bytes),
                 "image_ignored": False,
@@ -316,9 +356,11 @@ class CloudSearchMixin:
 
         try:
             response = self._gemini_search_call(
-                store_name, refined, model, max_tokens, temperature
+                store_name, query, model, max_tokens, temperature
             )
-            answer, err_msg = self._driftlock_validate(response.text)
+            answer, err_msg = self._driftlock_validate(
+                self._filter_native(response, query)
+            )
             if err_msg:
                 return {"status": "error", "message": err_msg}
             sources = self._extract_grounding_sources(response)

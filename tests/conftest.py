@@ -7,20 +7,58 @@ Provides:
 - Mock Google Gemini API
 """
 
+import atexit
+import os
+import shutil
 import site
 import sys
 import tempfile
+import time
+import uuid
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
-from flamehaven_filesearch.api import app
-from flamehaven_filesearch.auth import get_key_manager
+# Read when the package is imported: tests must not add keys to the database that
+# a server in this checkout uses
+_KEYS = tempfile.mkdtemp(prefix="filesearch-tests-")
+atexit.register(shutil.rmtree, _KEYS, ignore_errors=True)
+os.environ["FLAMEHAVEN_DB_PATH"] = str(Path(_KEYS) / "keys.db")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "benchmarks"))
+
+import history  # noqa: E402
+
+from flamehaven_filesearch import security, usage_tracker  # noqa: E402
+from flamehaven_filesearch.api import app  # noqa: E402
+from flamehaven_filesearch.auth import get_key_manager  # noqa: E402
 
 # Ensure user site-packages are visible (for psutil, etc.)
 sys.path.append(site.getusersitepackages())
+
+
+def pytest_sessionstart(session):
+    session.config.started = time.time()
+
+
+def pytest_terminal_summary(terminalreporter, config):
+    """Every run of the tests adds a line to benchmarks/history.jsonl"""
+    counts = {
+        name: len(terminalreporter.stats.get(name, []))
+        for name in ("passed", "failed", "skipped", "error")
+    }
+    counts["failed"] += counts.pop("error")
+    if not any(counts.values()):
+        return
+    counts["seconds"] = round(time.time() - config.started)
+    failed = terminalreporter.stats.get("failed", []) + terminalreporter.stats.get(
+        "error", []
+    )
+    if failed:
+        counts["failed_tests"] = [report.nodeid for report in failed][:20]
+    run = " ".join(Path(a).name if os.path.isabs(a) else a for a in config.args)
+    history.record("tests", counts, run=run or "tests")
 
 
 @pytest.fixture(scope="session")
@@ -48,6 +86,21 @@ def temp_db():
             Path(db_path).unlink()
         except (FileNotFoundError, PermissionError):
             pass
+
+
+@pytest.fixture(autouse=True)
+def usage_db(tmp_path_factory, monkeypatch):
+    """No test sees the requests or quotas of another, or those of a real server"""
+    path = tmp_path_factory.getbasetemp() / f"usage-{uuid.uuid4().hex}.db"
+    monkeypatch.setenv("FLAMEHAVEN_USAGE_DB_PATH", str(path))
+    monkeypatch.setattr(usage_tracker, "_usage_tracker", None)
+
+
+@pytest.fixture(autouse=True)
+def no_wrong_keys_yet():
+    """The tests of one run come from one address"""
+    security.key_rate_limiter.storage.reset()
+    security._known_keys.clear()
 
 
 @pytest.fixture
@@ -93,7 +146,7 @@ def key_manager(temp_db, test_api_key, monkeypatch):
             "test_user",
             datetime.now().isoformat(),
             1,
-            100,
+            0,  # no limit of its own
             '["upload", "search", "stores", "delete", "admin"]',
         ),
     )

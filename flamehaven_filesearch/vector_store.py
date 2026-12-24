@@ -146,6 +146,18 @@ class VectorStore(ABC):
     ) -> None: ...
 
     @abstractmethod
+    def replace_document(
+        self,
+        store_name: str,
+        uri: str,
+        rows: List[Tuple[str, Any, Dict[str, Any]]],
+    ) -> None:
+        """Store (glyph, vector, essence) of a document and of its chunks.
+
+        What was stored of this document before is removed.
+        """
+
+    @abstractmethod
     def query(
         self, store_name: str, vector: Any, top_k: int = 5
     ) -> List[Tuple[Dict[str, Any], float]]: ...
@@ -251,8 +263,10 @@ class PostgresVectorStore(VectorStore):
         return health_info
 
     def _ensure_schema(self) -> None:
-        with self._connect() as conn:
+        # Before _connect(), which needs the vector type
+        with self._psycopg.connect(self._dsn) as conn:
             conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        with self._connect() as conn:
             conn.execute(f"CREATE SCHEMA IF NOT EXISTS {self._schema}")
             conn.execute(
                 f"""
@@ -307,19 +321,37 @@ class PostgresVectorStore(VectorStore):
     ) -> None:
         if not store_name or not glyph:
             return
-        vector_list = self._prepare_vector(vector)
-        payload = json.dumps(essence) if essence is not None else None
+        self.replace_document(store_name, glyph, [(glyph, vector, essence)])
+
+    def replace_document(
+        self,
+        store_name: str,
+        uri: str,
+        rows: List[Tuple[str, Any, Dict[str, Any]]],
+    ) -> None:
+        values = [
+            (store_name, glyph, json.dumps(essence), self._prepare_vector(vector))
+            for glyph, vector, essence in rows
+        ]
         with self._connect() as conn:
             conn.execute(
                 f"""
-                INSERT INTO {self._schema}.{self._table}
-                (store_name, glyph, essence, embedding)
-                VALUES (%s, %s, %s, %s)
-                ON CONFLICT (store_name, glyph)
-                DO UPDATE SET essence = EXCLUDED.essence, embedding = EXCLUDED.embedding
+                DELETE FROM {self._schema}.{self._table}
+                WHERE store_name = %s AND (glyph = %s OR starts_with(glyph, %s))
                 """,
-                (store_name, glyph, payload, vector_list),
+                (store_name, uri, f"{uri}#"),
             )
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    f"""
+                    INSERT INTO {self._schema}.{self._table}
+                    (store_name, glyph, essence, embedding)
+                    VALUES (%s, %s, %s, %s::vector)
+                    ON CONFLICT (store_name, glyph) DO UPDATE
+                    SET essence = EXCLUDED.essence, embedding = EXCLUDED.embedding
+                    """,
+                    values,
+                )
 
     def query(
         self, store_name: str, vector: Any, top_k: int = 5
@@ -329,21 +361,23 @@ class PostgresVectorStore(VectorStore):
         vector_list = self._prepare_vector(vector)
         top_k = max(1, int(top_k))
         with self._connect() as conn:
-            try:
-                conn.execute(
-                    "SET LOCAL hnsw.ef_search = %s",
-                    (self._hnsw_ef_search,),
-                )
-            except Exception as exc:
-                logger.debug(
-                    "[PgVector] hnsw.ef_search SET failed (non-fatal): %s", exc
-                )
+            settings = {
+                "hnsw.ef_search": str(self._hnsw_ef_search),
+                # pgvector 0.8: go on until enough rows are of this store
+                "hnsw.iterative_scan": "strict_order",
+            }
+            for name, value in settings.items():
+                try:
+                    with conn.transaction():
+                        conn.execute("SELECT set_config(%s, %s, true)", (name, value))
+                except self._psycopg.Error as exc:
+                    logger.debug("[PgVector] %s not set (non-fatal): %s", name, exc)
             rows = conn.execute(
                 f"""
-                SELECT essence, 1 - (embedding <=> %s) AS score
+                SELECT essence, 1 - (embedding <=> %s::vector) AS score
                 FROM {self._schema}.{self._table}
                 WHERE store_name = %s
-                ORDER BY embedding <=> %s
+                ORDER BY embedding <=> %s::vector
                 LIMIT %s
                 """,
                 (vector_list, store_name, vector_list, top_k),
@@ -450,7 +484,7 @@ class PostgresVectorStore(VectorStore):
                     f"""
                     SELECT
                         indexname,
-                        pg_size_pretty(pg_relation_size(indexname::regclass)) as size
+                        pg_size_pretty(pg_relation_size(format('%I.%I', schemaname, indexname)::regclass)) as size
                     FROM pg_indexes
                     WHERE schemaname = '{self._schema}'
                     AND tablename = '{self._table}'

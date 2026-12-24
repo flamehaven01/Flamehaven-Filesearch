@@ -237,7 +237,6 @@ _STOPWORDS: dict = {
 
 # Languages that need character-level or CJK-specific segmentation
 _CJK_LANGS = {"zh", "zh-cn", "zh-tw"}
-_SPACE_LANGS = {"en", "ko", "de", "fr", "es", "it", "pt", "nl", "ru", "ar"}
 
 
 def detect_language(text: str) -> Optional[str]:

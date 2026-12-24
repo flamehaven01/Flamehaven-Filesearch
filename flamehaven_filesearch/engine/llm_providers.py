@@ -279,6 +279,12 @@ class OllamaProvider(AbstractLLMProvider):
 def create_llm_provider(config: "Config") -> AbstractLLMProvider:
     """Build and return the LLM provider declared in config."""
     p = config.llm_provider.lower()
+    if p in {"openai", "anthropic"} and config.default_model.startswith("gemini"):
+        logger.warning(
+            "LLM_PROVIDER=%s cannot serve the model '%s': set DEFAULT_MODEL",
+            p,
+            config.default_model,
+        )
 
     if p == "gemini":
         return GeminiProvider(api_key=config.api_key or "", model=config.default_model)

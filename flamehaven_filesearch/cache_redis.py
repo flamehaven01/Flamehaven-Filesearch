@@ -210,12 +210,12 @@ class SearchResultCacheRedis(AbstractSearchCache):
 
     def get(self, query: str, store_name: str, **kwargs) -> Optional[Dict[str, Any]]:
         """Get cached search result (AbstractSearchCache interface)"""
-        key = self._make_cache_key(query, store_name)
+        key = self._make_cache_key(query, store_name, **kwargs)
         return self.cache.get(key)
 
     def set(self, query: str, store_name: str, result: Dict[str, Any], **kwargs):
         """Cache search result (AbstractSearchCache interface)"""
-        key = self._make_cache_key(query, store_name)
+        key = self._make_cache_key(query, store_name, **kwargs)
         self.cache.set(key, result, self.cache.ttl_seconds)
 
     def invalidate(self, query: str = None, store_name: str = None):
@@ -228,15 +228,20 @@ class SearchResultCacheRedis(AbstractSearchCache):
 
     def get_stats(self) -> Dict[str, Any]:
         """Get cache statistics (AbstractSearchCache interface)"""
-        return self.cache.stats()
+        stats = self.cache.stats()
+        return {
+            **stats,
+            "current_size": stats.get("items", 0),
+            "backend": "redis",
+        }
 
     def reset_stats(self):
         """Reset cache statistics (AbstractSearchCache interface)"""
         logger.info("Redis cache stats reset (no-op)")
 
-    def delete(self, query: str, store: str) -> bool:
+    def delete(self, query: str, store: str, **kwargs) -> bool:
         """Delete cached search result"""
-        key = self._make_cache_key(query, store)
+        key = self._make_cache_key(query, store, **kwargs)
         return self.cache.delete(key)
 
     def clear(self) -> bool:
@@ -248,10 +253,10 @@ class SearchResultCacheRedis(AbstractSearchCache):
         return self.cache.stats()
 
     @staticmethod
-    def _make_cache_key(query: str, store: str) -> str:
-        """Create cache key from query and store"""
-        key_data = f"{query}:{store}".encode()
-        return f"search:{hashlib.sha256(key_data).hexdigest()[:16]}"
+    def _make_cache_key(query: str, store: str, **kwargs) -> str:
+        """Create cache key from query, store and all search parameters"""
+        key_data = json.dumps([query, store, sorted(kwargs.items())], default=str)
+        return f"search:{hashlib.sha256(key_data.encode()).hexdigest()}"
 
     def close(self):
         """Close cache connection"""

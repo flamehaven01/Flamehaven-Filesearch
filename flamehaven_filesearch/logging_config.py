@@ -47,7 +47,7 @@ if _JSONLOGGER_AVAILABLE:
             log_record["environment"] = os.getenv("ENVIRONMENT", "development")
 
             # Ensure timestamp is present
-            if "timestamp" not in log_record:
+            if not log_record.get("timestamp"):
                 log_record["timestamp"] = (
                     datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                 )
@@ -162,6 +162,7 @@ def setup_development_logging(log_level=logging.INFO, **kwargs):
     # Add console handler
     console_handler = logging.StreamHandler(sys.stdout)
     console_handler.setFormatter(formatter)
+    console_handler.addFilter(RequestIdFilter("-"))  # the format needs the field
     root_logger.addHandler(console_handler)
 
     return root_logger
@@ -229,47 +230,3 @@ class RequestLoggingContext:
 
     def __exit__(self, exc_type, exc_val, _exc_tb):
         self.logger.removeFilter(self.filter)
-
-
-# Example log entries for different scenarios
-EXAMPLE_LOGS = {
-    "info": {
-        "timestamp": "2025-11-13T12:00:00Z",
-        "level": "INFO",
-        "logger": "flamehaven_filesearch.api",
-        "message": "File uploaded successfully",
-        "request_id": "a1b2c3d4-5678-90ab-cdef",
-        "service": "flamehaven-filesearch",
-        "version": __version__,
-        "environment": "production",
-        "filename": "document.pdf",
-        "size_mb": 2.5,
-    },
-    "error": {
-        "timestamp": "2025-11-13T12:00:01Z",
-        "level": "ERROR",
-        "logger": "flamehaven_filesearch.api",
-        "message": "File upload failed",
-        "request_id": "a1b2c3d4-5678-90ab-cdef",
-        "service": "flamehaven-filesearch",
-        "version": __version__,
-        "environment": "production",
-        "error": "FileSizeExceededError",
-        "error_message": "File size exceeds maximum",
-        "filename": "large_file.pdf",
-        "size_mb": 100.0,
-    },
-    "warning": {
-        "timestamp": "2025-11-13T12:00:02Z",
-        "level": "WARNING",
-        "logger": "flamehaven_filesearch.api",
-        "message": "Rate limit approaching",
-        "request_id": "a1b2c3d4-5678-90ab-cdef",
-        "service": "flamehaven-filesearch",
-        "version": __version__,
-        "environment": "production",
-        "endpoint": "/api/upload/single",
-        "requests_count": 8,
-        "limit": 10,
-    },
-}

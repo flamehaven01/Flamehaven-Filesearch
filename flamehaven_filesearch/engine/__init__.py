@@ -21,7 +21,7 @@ from .parse_cache import stats as parse_cache_stats
 from .quality_gate import (
     SearchQualityGate,
     SearchMetaLearner,
-    compute_search_confidence,
+    word_coverage,
 )
 
 __all__ = [
@@ -49,5 +49,5 @@ __all__ = [
     "parse_cache_stats",
     "SearchQualityGate",
     "SearchMetaLearner",
-    "compute_search_confidence",
+    "word_coverage",
 ]

@@ -92,36 +92,6 @@ class TestTextChunker:
 # ---------------------------------------------------------------------------
 
 
-class TestComputeSearchConfidence:
-    def test_full_agreement(self):
-        from flamehaven_filesearch.engine.quality_gate import compute_search_confidence
-
-        uris = {"a", "b", "c"}
-        score = compute_search_confidence(0.9, uris, uris)
-        assert 0.0 <= score <= 1.0
-        assert score > 0.0
-
-    def test_no_overlap(self):
-        from flamehaven_filesearch.engine.quality_gate import compute_search_confidence
-
-        bm25 = {"a", "b"}
-        sem = {"c", "d"}
-        score = compute_search_confidence(0.9, bm25, sem)
-        assert 0.0 <= score <= 1.0
-
-    def test_empty_sets(self):
-        from flamehaven_filesearch.engine.quality_gate import compute_search_confidence
-
-        score = compute_search_confidence(0.5, set(), set())
-        assert 0.0 <= score <= 1.0
-
-    def test_zero_raw_score(self):
-        from flamehaven_filesearch.engine.quality_gate import compute_search_confidence
-
-        score = compute_search_confidence(0.0, {"a"}, {"a"})
-        assert score == 0.0
-
-
 class TestSearchQualityGate:
     def test_evaluate_high_confidence(self):
         from flamehaven_filesearch.engine.quality_gate import SearchQualityGate

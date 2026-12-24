@@ -2,79 +2,68 @@
 Search Quality Gate: confidence scoring + quality-gated retry + meta-learning.
 
 Algorithms extracted and adapted from:
-  LOGOS bridge/omega_scorer.py     -> compute_search_confidence()
   LEDA 4.0.1 duality_score_v4.py  -> SearchQualityGate (DS/PASS/FORGE/INHIBIT)
   LEDA 4.0.1 forge_loop.py        -> FORGE retry concept in SearchQualityGate
   LEDA 4.0.1 meta_learning.py     -> SearchMetaLearner
 
-Zero new dependencies: only Python stdlib (statistics).
+word_coverage() is the confidence that the gate judges.
+
+Zero new dependencies: only Python stdlib.
 """
 
 from __future__ import annotations
 
+import math
 import statistics
-from typing import Dict, List, Set, Tuple
+from typing import Counter, Dict, Iterable, List, Tuple
+
+from .hybrid_search import BM25
 
 # -- Tuning constants (analogous to LOGOS jsd_gate=0.06, LEDA theta_low/high) --
-_DIV_GATE: float = 0.50  # Legacy agreement-floor tuning knob
 _THETA_PASS: float = 0.75  # confidence above this -> PASS
 _THETA_FORGE: float = 0.45  # confidence above this (but <= PASS) -> FORGE
 _ADAPT_EVERY: int = 100  # queries between MetaLearner adaptation cycles
 _MOMENTUM: float = 0.70  # EMA weight on current alpha (LEDA ema_alpha=0.30 complement)
 
 
-def compute_search_confidence(
-    raw_score: float,
-    bm25_uris: Set[str],
-    semantic_uris: Set[str],
-    div_gate: float = _DIV_GATE,
-) -> float:
+# Every question has some of these, whatever it is about
+_QUESTION_WORDS = frozenset(
+    BM25.count_terms(
+        "a an and are as at be been but by can cannot could did do does for from had "
+        "has have he her his how i if in into is it its just may me might must my no "
+        "not of on or our she should so than that the their them then there these "
+        "they this to us was we were what when where which who whom whose why will "
+        "with would you your much many often long about any please tell "
+        # Korean: what, how, where, when, who, why, how much, which, is there,
+        # can I, do I have to, and the like
+        "\ubb34\uc5c7 \ubb34\uc5c7\uc778\uac00\uc694 \ubb50 \ubb54\uac00\uc694 "
+        "\uc5b4\ub5bb\uac8c \uc5b4\ub514 \uc5b4\ub514\uc11c \uc5b8\uc81c "
+        "\ub204\uac00 \ub204\uad6c \uc65c \uc5bc\ub9c8 \uc5bc\ub9c8\ub098 \uba87 "
+        "\uc5b4\ub5a4 \uc5b4\ub290 \uc788\ub098\uc694 \uc788\uc5b4 \uc788\ub294 "
+        "\uc788\ub294\uc9c0 \uc5c6\ub098\uc694 \ud558\ub098\uc694 \ud574\uc694 "
+        "\ud574\uc57c \ud558\ub294 \ud560 \ub420 \ub418\ub098\uc694 \ub3fc\uc694 \uc218 \uac83 "
+        "\uadf8 \uc800 \ubc0f \ub4f1 \ub54c \uc880 \uc81c \ub0b4 \uc800\ub294 "
+        "\ub098\ub294"
+    )
+)
+
+
+def word_coverage(question: str, passages: Iterable[Counter], index: BM25) -> float:
     """
-    Agreement-aware confidence score for hybrid retrieval.
+    Share of the question's words that the best of `passages` has, from 0 to 1.
 
-    `raw_score` is expected to be a normalised fusion strength in [0, 1].
-    The URI sets provide a second signal: whether BM25 and semantic retrieval
-    are converging on the same underlying documents.
-
-    Unlike the earlier hard-collapse Jaccard gate, this keeps a small residual
-    confidence when the two paths disagree completely. In practice that matters
-    for real vaults where one path may hit file-level docs while the other hits
-    chunk-level atoms from the same source.
-
-    Formula:
-        overlap   = |bm25 ∩ semantic| / min(|bm25|, |semantic|)
-        coverage  = |bm25 ∩ semantic| / max(|bm25|, |semantic|)
-        agreement = (overlap + coverage) / 2
-        floor     = clamp(div_gate / 2, 0, 0.5)
-        factor    = max(floor, agreement)
-        confidence = raw_score * factor
-
-    Args:
-        raw_score:      Top-result normalised score [0, 1]
-        bm25_uris:      Top-k URI set from BM25 path
-        semantic_uris:  Top-k URI set from semantic path
-        div_gate:       Legacy tuning knob that controls the disagreement floor.
-
-    Returns:
-        confidence [0, 1]
+    `passages` are the BM25.count_terms() of the parts of one document. A word that
+    is rare in `index` counts more than a common one, and one that is in no
+    document counts most. Words that every question has do not count.
     """
-    raw_score = max(0.0, min(1.0, float(raw_score)))
-    if not bm25_uris and not semantic_uris:
-        return raw_score
-
-    if not bm25_uris or not semantic_uris:
-        factor = max(0.0, min(0.5, float(div_gate) / 2.0))
-        return round(raw_score * factor, 4)
-
-    intersection = len(bm25_uris & semantic_uris)
-    smaller = min(len(bm25_uris), len(semantic_uris))
-    larger = max(len(bm25_uris), len(semantic_uris))
-    overlap = intersection / smaller if smaller else 0.0
-    coverage = intersection / larger if larger else 0.0
-    agreement = (overlap + coverage) / 2.0
-    floor = max(0.0, min(0.5, float(div_gate) / 2.0))
-    factor = max(floor, agreement)
-    return round(raw_score * factor, 4)
+    terms = list(dict.fromkeys(BM25.count_terms(question)))
+    terms = [t for t in terms if t not in _QUESTION_WORDS] or terms
+    rarity = {
+        t: 1 + math.log((index.corpus_size + 1) / (index.doc_count[t] + 1))
+        for t in terms
+    }
+    found = [sum(rarity[t] for t in terms if t in passage) for passage in passages]
+    return round(max(found) / sum(rarity.values()), 4) if terms and found else 0.0
 
 
 class SearchQualityGate:

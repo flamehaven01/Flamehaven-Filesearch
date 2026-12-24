@@ -1,6 +1,6 @@
 # Hybrid Search: BM25 + RRF
 
-Added in **v1.6.0**. Implemented in `engine/hybrid_search.py` and `engine/knowledge_atom.py`.
+Implemented in `engine/hybrid_search.py` and `engine/knowledge_atom.py`.
 
 ---
 
@@ -11,7 +11,7 @@ Hybrid search fuses two complementary retrieval signals via Reciprocal Rank Fusi
 | Signal | Source | Strengths |
 |---|---|---|
 | **BM25** | `engine/hybrid_search.py` | Exact term match, Korean+English, fast |
-| **Semantic** | ChronosGrid (DSP v2.0) | Synonyms, paraphrase, cross-lingual |
+| **Semantic** | ChronosGrid (DSP v2.0) | Similar spelling: typos, word forms, compounds. No synonyms, no translation |
 
 The fused ranked list is resolved to document dicts via stable URI lookup.
 
@@ -53,7 +53,15 @@ results = bm25.search("document text", top_k=5)
 # [{"id": 0, "score": 1.23}, ...]
 ```
 
-**Tokenizer:** `re.findall(r"[a-z0-9\uac00-\ud7a3]+", text.lower())`
+**Tokenizer:** `re.findall(r"[a-z0-9]+|[\uac00-\ud7a3]+", text.lower())`.
+Then the forms of a word are reduced to one, in documents and in questions alike:
+- English endings: "change", "changes", "changed" and "changing" match each other
+- Korean particles, sentence endings, and verbs made with "하다" or "되다" (the noun counts)
+
+These are fixed rules without a dictionary. Irregular forms ("went") and other words
+for the same thing ("CFO" for "chief financial officer") are not matched.
+
+What is a word:
 - ASCII alphanumerics: English, numbers
 - `\uac00-\ud7a3`: Korean Hangul syllable block (AC00–D7A3)
 
@@ -67,10 +75,13 @@ results = bm25.search("document text", top_k=5)
 ## RRF Fusion
 
 ```
-RRF(doc d) = sum over lists L of [ 1 / (k + rank_L(d)) ]
+RRF(doc d) = sum over lists L of [ weight_L / (k + rank_L(d)) ]
 ```
 
 - `k = 60` (standard smoothing constant)
+- Weights: BM25 1.0, vectors 0.3. The vectors are hashes of words and parts of words,
+  not of meaning. With equal weights the right document came first less often than
+  with BM25 alone (measured, see [Benchmarks](Benchmarks.md))
 - Doc ID: stable URI string (works across both result lists)
 - Outputs top-k fused results, resolved to full doc dicts
 
@@ -102,7 +113,7 @@ local://<store_name>/<urllib.parse.quote(abs_path, safe='')>
 
 Example:
 ```
-local://docs/C%3A%5CUsers%5Cdream%5Cdocs%5Creport.pdf
+local://docs/C%3A%5CUsers%5Cme%5Cdocs%5Creport.pdf
 ```
 
 - Globally unique: two files named `README.md` in different directories get different URIs
@@ -122,62 +133,61 @@ search(query, search_mode="hybrid")
   │
   ├─ _query_vector_backend()
   │   └─ ChronosGrid.seek_vector_resonance(query_vec, top_k=5) → sem_results
+  │      (vectors of this store only)
   │
   └─ _local_search(search_mode="hybrid", semantic_results=sem_results)
       │
       └─ _run_hybrid_rerank(store_name, query, sem_results)
           │
           ├─ _rebuild_bm25(store_name)  [if dirty]
-          │   └─ BM25.fit(docs + atoms)
+          │   └─ BM25.fit_counts(docs + atoms)  [words of unchanged docs are reused]
           │
           ├─ BM25.search(query, top_k=max_sources*2*bm25_multiplier)  → bm25_ranked
           ├─ sem_results → sem_ranked  (URI-keyed)
           │
           ├─ reciprocal_rank_fusion([sem_ranked, bm25_ranked], k=60)
           │
-          ├─ compute_search_confidence(raw_score, bm25_uris, sem_uris)
-          │   └─ Jaccard rank divergence gate → confidence [0, 1]
-          │
-          └─ [_get_doc_by_uri(uri) for each fused item]  → (resolved_docs, confidence)
+          └─ [_get_doc_by_uri(uri) for each fused item]  → resolved_docs
+              │
+              ├─ word_coverage(question, passages of the first document, bm25)
+              │   └─ share of the question's words found → confidence [0, 1]
               │
               └─ SearchQualityGate.evaluate(confidence)
                   ├─ PASS   (> 0.75)  → return as-is
                   ├─ FORGE  (> 0.45)  → augment with keyword-matched docs
-                  └─ INHIBIT (≤ 0.45) → add low_confidence: true to response
+                  └─ INHIBIT (≤ 0.45) → take the keyword ranking and judge again;
+                                        still ≤ 0.45 → low_confidence: true
 ```
 
 ---
 
----
+## Quality Gate & Meta-Learner
 
-## Quality Gate & Meta-Learner (v1.6.2)
-
-Added in **v1.6.2**. Implemented in `engine/quality_gate.py`. Zero new dependencies
+Implemented in `engine/quality_gate.py`. Zero new dependencies
 — pure Python stdlib (`math`, `statistics`).
 
 ### Confidence Scoring
 
-```python
-from flamehaven_filesearch.engine.quality_gate import compute_search_confidence
+How much of the question is found in the document that is returned first? The same
+measure is used in keyword, semantic and hybrid search and for the documents that a
+language model answers from:
 
-confidence = compute_search_confidence(
-    raw_score=0.8,          # top RRF score, normalised [0, 1]
-    bm25_uris=bm25_uri_set, # Set[str] — top-k URIs from BM25
-    semantic_uris=sem_uri_set, # Set[str] — top-k URIs from semantic
-)
+```
+confidence = weight of the question's words in the best passage
+             / weight of all words of the question
+weight     = 1 + ln((N + 1) / (n + 1))     # N passages, n of them have the word
 ```
 
-**Formula:**
-```
-divergence  = 1 - |bm25 ∩ semantic| / |bm25 ∪ semantic|   # Jaccard
-confidence  = raw_score * max(0, 1 - divergence / 0.5)
-```
+- Words are compared as in the keyword search ("changes" finds "change").
+- Words that any question has ("what", "how long", "is there", also in Korean) do not
+  count, unless the question has no others.
+- Only one passage of a long document counts at a time: words that are spread over
+  many pages are no answer.
+- If the question is the title of a document, the confidence is 0.84 to 0.92.
 
-| Divergence | Factor | Meaning |
-|---|---|---|
-| 0.0 (full overlap) | 1.00 | Both paths agreed — high trust |
-| 0.25 | 0.50 | Moderate disagreement |
-| ≥ 0.50 (no overlap) | 0.00 | Complete disagreement — collapsed |
+Up to v1.6.5 the confidence of hybrid search was the agreement of the two rankings,
+and that of keyword search always 0.7. It marked 55% of the right answers as
+uncertain; now it is 9% ([Benchmarks.md](Benchmarks.md#accuracy)).
 
 ### Quality Gate Verdicts
 
@@ -185,7 +195,7 @@ confidence  = raw_score * max(0, 1 - divergence / 0.5)
 |---|---|---|
 | **PASS** | confidence > 0.75 | Return fused results as-is |
 | **FORGE** | 0.45 < confidence ≤ 0.75 | Augment with keyword-matched docs (fill gaps) |
-| **INHIBIT** | confidence ≤ 0.45 | Return results + `low_confidence: true` in response |
+| **INHIBIT** | confidence ≤ 0.45 | Use the keyword ranking instead and judge it again; if it is not better, `low_confidence: true` |
 
 FORGE verdict: after RRF resolution, iterates over `docs` and appends any
 non-duplicate URI that produces a valid `_build_snippet()` hit, up to `max_sources`.

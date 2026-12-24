@@ -5,6 +5,7 @@ This example demonstrates how to interact with the FLAMEHAVEN FileSearch API ser
 using Python requests library.
 """
 
+import os
 from pathlib import Path
 
 import requests
@@ -13,12 +14,14 @@ import requests
 class FlamehavenAPIClient:
     """Simple API client for FLAMEHAVEN FileSearch"""
 
-    def __init__(self, base_url: str = "http://localhost:8000"):
+    def __init__(self, base_url: str = "http://localhost:8000", api_key: str = ""):
         self.base_url = base_url
+        self.session = requests.Session()
+        self.session.headers["Authorization"] = f"Bearer {api_key}"
 
     def health_check(self):
         """Check API health"""
-        response = requests.get(f"{self.base_url}/health")
+        response = self.session.get(f"{self.base_url}/health")
         return response.json()
 
     def upload_file(self, file_path: str, store: str = "default"):
@@ -26,7 +29,9 @@ class FlamehavenAPIClient:
         with open(file_path, "rb") as f:
             files = {"file": f}
             data = {"store": store}
-            response = requests.post(f"{self.base_url}/upload", files=files, data=data)
+            response = self.session.post(
+                f"{self.base_url}/upload", files=files, data=data
+            )
         return response.json()
 
     def upload_multiple_files(self, file_paths: list, store: str = "default"):
@@ -34,7 +39,7 @@ class FlamehavenAPIClient:
         files = [("files", open(fp, "rb")) for fp in file_paths]
         data = {"store": store}
         try:
-            response = requests.post(
+            response = self.session.post(
                 f"{self.base_url}/upload-multiple", files=files, data=data
             )
             return response.json()
@@ -49,41 +54,43 @@ class FlamehavenAPIClient:
             payload["model"] = model
         payload.update(kwargs)
 
-        response = requests.post(f"{self.base_url}/search", json=payload)
+        response = self.session.post(f"{self.base_url}/search", json=payload)
         return response.json()
 
     def search_get(self, query: str, store: str = "default"):
         """Search using GET method (simple)"""
         params = {"q": query, "store": store}
-        response = requests.get(f"{self.base_url}/search", params=params)
+        response = self.session.get(f"{self.base_url}/search", params=params)
         return response.json()
 
     def list_stores(self):
         """List all stores"""
-        response = requests.get(f"{self.base_url}/stores")
+        response = self.session.get(f"{self.base_url}/stores")
         return response.json()
 
     def create_store(self, name: str):
         """Create a new store"""
         payload = {"name": name}
-        response = requests.post(f"{self.base_url}/stores", json=payload)
+        response = self.session.post(f"{self.base_url}/stores", json=payload)
         return response.json()
 
     def delete_store(self, name: str):
         """Delete a store"""
-        response = requests.delete(f"{self.base_url}/stores/{name}")
+        response = self.session.delete(f"{self.base_url}/stores/{name}")
         return response.json()
 
     def get_metrics(self):
         """Get API metrics"""
-        response = requests.get(f"{self.base_url}/metrics")
+        response = self.session.get(f"{self.base_url}/metrics")
         return response.json()
 
 
 def main():
     """Example usage"""
     # Initialize client
-    client = FlamehavenAPIClient("http://localhost:8000")
+    client = FlamehavenAPIClient(
+        "http://localhost:8000", api_key=os.environ["FLAMEHAVEN_API_KEY"]
+    )
 
     print("FLAMEHAVEN FileSearch API Client Example")
     print("=" * 50)

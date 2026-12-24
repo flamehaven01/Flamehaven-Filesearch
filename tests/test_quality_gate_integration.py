@@ -7,9 +7,9 @@ Checklist (C1-C12):
     [C2]  _meta_learner is SearchMetaLearner instance
     [C3]  _meta_alpha initialized as empty dict
 
-  Keyword path confidence priors
-    [C4]  keyword search with match   -> search_confidence == 0.7
-    [C5]  keyword search without match -> search_confidence == 0.3
+  Keyword path confidence
+    [C4]  keyword search, all words found -> search_confidence == 1.0
+    [C5]  keyword search without match -> 0.0 and low_confidence
 
   Hybrid response schema
     [C6]  hybrid search always includes search_confidence key
@@ -113,28 +113,30 @@ class TestInitialization:
 
 
 # ---------------------------------------------------------------------------
-# C4-C5: Keyword path confidence priors
+# C4-C5: Keyword path confidence
 # ---------------------------------------------------------------------------
 
 
 class TestKeywordConfidence:
-    def test_c4_match_confidence_0_7(self, indexed_searcher):
-        """[C4] keyword hit -> search_confidence = 0.7"""
+    def test_c4_all_words_found(self, indexed_searcher):
+        """[C4] every word of the query in the document -> 1.0"""
         result = indexed_searcher.search(
             "BM25 retrieval ranking",
             store_name="qg_test",
             search_mode="keyword",
         )
-        assert result.get("search_confidence") == pytest.approx(0.7, abs=1e-6)
+        assert result.get("search_confidence") == 1.0
+        assert "low_confidence" not in result
 
-    def test_c5_no_match_confidence_0_3(self, indexed_searcher):
-        """[C5] keyword miss -> search_confidence = 0.3"""
+    def test_c5_no_match(self, indexed_searcher):
+        """[C5] keyword miss -> 0.0 and low_confidence"""
         result = indexed_searcher.search(
             "zzzzunmatchablequery99999",
             store_name="qg_test",
             search_mode="keyword",
         )
-        assert result.get("search_confidence") == pytest.approx(0.3, abs=1e-6)
+        assert result.get("search_confidence") == 0.0
+        assert result.get("low_confidence") is True
 
 
 # ---------------------------------------------------------------------------
@@ -170,11 +172,90 @@ class TestHybridResponseSchema:
             store_name="qg_test",
             search_mode="hybrid",
         )
-        # low_confidence should only appear on INHIBIT (confidence <= 0.45)
-        # In practice with matching docs, confidence should be above INHIBIT threshold
-        # If it IS inhibit, this test is irrelevant — skip
-        if result.get("search_confidence", 1.0) > 0.45:
-            assert "low_confidence" not in result
+        assert result["search_confidence"] > 0.45
+        assert "low_confidence" not in result
+
+
+class TestAnswerIsInTheStore:
+    """The flag tells a question that is answered from one that is not."""
+
+    MODES = pytest.mark.parametrize("mode", ["keyword", "semantic", "hybrid"])
+
+    @MODES
+    @pytest.mark.parametrize(
+        "question",
+        [
+            "What does BM25 score documents by?",
+            "How does reciprocal rank fusion merge ranked lists?",
+            "Which models use attention mechanisms?",
+        ],
+    )
+    def test_answered(self, indexed_searcher, mode, question):
+        result = indexed_searcher.search(question, "qg_test", search_mode=mode)
+        assert result["sources"]
+        assert result["confidence_method"] == "word_coverage"
+        assert "low_confidence" not in result
+
+    @MODES
+    @pytest.mark.parametrize(
+        "question",
+        [
+            "How much does a ferry ticket to the island cost?",
+            "Who is the function of the harbour master based on?",
+            "What temperature does bread need?",
+        ],
+    )
+    def test_not_answered(self, indexed_searcher, mode, question):
+        result = indexed_searcher.search(question, "qg_test", search_mode=mode)
+        assert result["search_confidence"] <= 0.45
+        assert result["low_confidence"] is True
+
+    @MODES
+    def test_words_spread_over_a_long_document(self, searcher, tmp_path, mode):
+        """Each word is somewhere in it, but no part is about the question."""
+        filler = "Nothing of interest is written in this sentence at all. " * 30
+        words = ["harbour", "ferry", "ticket", "winter"]
+        path = tmp_path / "long.txt"
+        path.write_text("".join(f"One {w}. {filler}" for w in words), encoding="utf-8")
+        searcher.upload_file(str(path), store_name="qg_long")
+        question = "harbour ferry ticket winter"
+        result = searcher.search(question, "qg_long", search_mode=mode)
+        assert result["sources"]
+        assert result["low_confidence"] is True
+
+    def test_added_synonyms_do_not_count_against_the_answer(
+        self, indexed_searcher, monkeypatch
+    ):
+        class Expander:
+            def expand(self, keywords, full_query=""):
+                return ["one", "two", "three", "four", "five", "six"]
+
+        monkeypatch.setattr(indexed_searcher.intent_refiner, "expander", Expander())
+        result = indexed_searcher.search(
+            "attention mechanisms", "qg_test", search_mode="keyword"
+        )
+        assert result["search_confidence"] == 1.0
+
+    @MODES
+    def test_answer_of_a_language_model(self, indexed_searcher, monkeypatch, mode):
+        class Provider:
+            provider_name = "fake"
+
+            def generate(self, *args):
+                return "An answer."
+
+        monkeypatch.setattr(indexed_searcher, "_llm_provider", Provider())
+        good = indexed_searcher._provider_search(
+            "attention mechanisms", "qg_test", 100, 0.5, mode, None, []
+        )
+        bad = indexed_searcher._provider_search(
+            "ferry ticket", "qg_test", 100, 0.5, mode, None, []
+        )
+        assert bad["low_confidence"] is True
+        assert bad["confidence_method"] == "word_coverage"
+        if good["sources"]:  # there are no vector hits in this test
+            assert good["search_confidence"] == 1.0
+            assert "low_confidence" not in good
 
 
 # ---------------------------------------------------------------------------
@@ -193,9 +274,12 @@ class TestForgePath:
         one_doc = stored_docs[:1]
 
         def fake_rerank(store_name, query, sem_results):
-            return one_doc, 0.55  # FORGE range: (0.45, 0.75]
+            return one_doc
 
         monkeypatch.setattr(indexed_searcher, "_run_hybrid_rerank", fake_rerank)
+        monkeypatch.setattr(
+            indexed_searcher, "_confidence", lambda *args: 0.55
+        )  # FORGE range: (0.45, 0.75]
 
         result = indexed_searcher.search(
             "BM25 retrieval keyword",
@@ -214,9 +298,12 @@ class TestForgePath:
             pytest.skip("No docs in store")
 
         def fake_rerank(store_name, query, sem_results):
-            return stored_docs[:1], 0.60  # FORGE
+            return stored_docs[:1]
 
         monkeypatch.setattr(indexed_searcher, "_run_hybrid_rerank", fake_rerank)
+        monkeypatch.setattr(
+            indexed_searcher, "_confidence", lambda *args: 0.60
+        )  # FORGE
 
         result = indexed_searcher.search(
             "BM25 retrieval",
@@ -241,9 +328,12 @@ class TestInhibitPath:
             pytest.skip("No docs in store")
 
         def fake_rerank(store_name, query, sem_results):
-            return stored_docs[:1], 0.20  # INHIBIT range: <= 0.45
+            return stored_docs[:1]
 
         monkeypatch.setattr(indexed_searcher, "_run_hybrid_rerank", fake_rerank)
+        monkeypatch.setattr(
+            indexed_searcher, "_confidence", lambda *args: 0.20
+        )  # INHIBIT range: <= 0.45
 
         result = indexed_searcher.search(
             "retrieval BM25",
@@ -261,9 +351,12 @@ class TestInhibitPath:
             pytest.skip("No docs in store")
 
         def fake_rerank(store_name, query, sem_results):
-            return stored_docs[:1], 0.10  # deep INHIBIT
+            return stored_docs[:1]
 
         monkeypatch.setattr(indexed_searcher, "_run_hybrid_rerank", fake_rerank)
+        monkeypatch.setattr(
+            indexed_searcher, "_confidence", lambda *args: 0.10
+        )  # deep INHIBIT
 
         result = indexed_searcher.search(
             "retrieval",

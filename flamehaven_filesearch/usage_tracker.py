@@ -9,10 +9,13 @@ Provides:
 """
 
 import logging
+import os
 import sqlite3
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -90,13 +93,32 @@ class UsageTracker:
 
     def __init__(self, db_path: str = "./data/usage.db"):
         self.db_path = db_path
+        self._lock = threading.RLock()
+        self._conn: Optional[sqlite3.Connection] = None
         self._ensure_db()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        """The one connection, for one thread at a time.
+
+        Opening it takes longer than the work itself, and this runs at each request.
+        """
+        with self._lock:
+            if self._conn is None:
+                self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
+                # With WAL: no wait for the disk at each request. A power failure
+                # can lose the last records, but not damage the database.
+                self._conn.execute("PRAGMA synchronous = NORMAL")
+            with self._conn:
+                yield self._conn
 
     def _ensure_db(self) -> None:
         """Create usage database and tables"""
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
 
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+
             # Usage records table
             conn.execute(
                 """
@@ -136,6 +158,32 @@ class UsageTracker:
                 ON usage_records(api_key_id, timestamp)
                 """
             )
+
+            # Sums per day, so that a quota check does not read every record
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS usage_daily (
+                    api_key_id TEXT NOT NULL,
+                    day TEXT NOT NULL,
+                    requests INTEGER NOT NULL,
+                    tokens INTEGER NOT NULL,
+                    PRIMARY KEY (api_key_id, day)
+                )
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_usage_daily_day ON usage_daily(day)"
+            )
+            # A database from before this table: count what it already holds
+            if not conn.execute("SELECT 1 FROM usage_daily LIMIT 1").fetchone():
+                conn.execute(
+                    """
+                    INSERT INTO usage_daily
+                    SELECT api_key_id, substr(timestamp, 1, 10), COUNT(*),
+                           COALESCE(SUM(total_tokens), 0)
+                    FROM usage_records GROUP BY 1, 2
+                    """
+                )
 
             # Quota configurations table
             conn.execute(
@@ -184,9 +232,13 @@ class UsageTracker:
             conn.commit()
             logger.info(f"[UsageTracker] Database initialized at {self.db_path}")
 
+    @staticmethod
+    def _day(moment: datetime) -> str:
+        return moment.astimezone(timezone.utc).strftime("%Y-%m-%d")
+
     def record_usage(self, record: UsageRecord) -> None:
         """Record a single usage event"""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO usage_records (
@@ -209,6 +261,16 @@ class UsageTracker:
                     record.timestamp.isoformat(),
                 ),
             )
+            # Two statements: ON CONFLICT DO UPDATE needs SQLite 3.24
+            key = (record.api_key_id, self._day(record.timestamp))
+            conn.execute("INSERT OR IGNORE INTO usage_daily VALUES (?, ?, 0, 0)", key)
+            conn.execute(
+                """
+                UPDATE usage_daily SET requests = requests + 1, tokens = tokens + ?
+                WHERE api_key_id = ? AND day = ?
+                """,
+                (record.total_tokens, *key),
+            )
             conn.commit()
 
         # Check quotas and trigger alerts if needed
@@ -216,7 +278,7 @@ class UsageTracker:
 
     def set_quota(self, api_key_id: str, quota: QuotaConfig) -> None:
         """Set quota configuration for an API key"""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute(
                 """
                 INSERT OR REPLACE INTO quota_configs (
@@ -240,7 +302,7 @@ class UsageTracker:
 
     def get_quota(self, api_key_id: str) -> QuotaConfig:
         """Get quota configuration for an API key"""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             row = conn.execute(
                 """
                 SELECT daily_requests, daily_tokens, monthly_requests,
@@ -254,81 +316,62 @@ class UsageTracker:
             return QuotaConfig(*row)
         return QuotaConfig()  # Default quota
 
+    def has_quota(self, api_key_id: str) -> bool:
+        """True if an administrator set a quota; only such a quota is enforced"""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM quota_configs WHERE api_key_id = ?", (api_key_id,)
+            ).fetchone()
+        return row is not None
+
     def check_quota_exceeded(self, api_key_id: str) -> Dict[str, Any]:
         """Check if any quota is exceeded"""
-        quota = self.get_quota(api_key_id)
-        now = datetime.now(timezone.utc)
+        return self._quota_status(self.get_quota(api_key_id), api_key_id)
 
-        # Daily usage
-        daily_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        daily_stats = self.get_usage_stats(
-            api_key_id, start_time=daily_start, end_time=now
-        )
+    def _quota_status(
+        self, quota: QuotaConfig, api_key_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Use of the current day and month against a quota (no key: all keys)"""
+        today = self._day(datetime.now(timezone.utc))
+        sql = """
+            SELECT COALESCE(SUM(CASE WHEN day = ? THEN requests END), 0),
+                   COALESCE(SUM(CASE WHEN day = ? THEN tokens END), 0),
+                   COALESCE(SUM(requests), 0),
+                   COALESCE(SUM(tokens), 0)
+            FROM usage_daily WHERE day >= ?
+        """
+        params: List[Any] = [today, today, today[:8] + "01"]
+        if api_key_id:
+            sql += " AND api_key_id = ?"
+            params.append(api_key_id)
+        with self._connect() as conn:
+            row = conn.execute(sql, params).fetchone()
+        day_requests, day_tokens, month_requests, month_tokens = row
 
-        # Monthly usage
-        monthly_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        monthly_stats = self.get_usage_stats(
-            api_key_id, start_time=monthly_start, end_time=now
-        )
+        def entry(current: int, limit: int) -> Dict[str, Any]:
+            return {
+                "current": current,
+                "limit": limit,
+                "exceeded": current >= limit,
+                "pct": (current / limit * 100) if limit > 0 else 0,
+            }
 
-        result = {
+        result: Dict[str, Any] = {
             "exceeded": False,
             "daily": {
-                "requests": {
-                    "current": daily_stats.total_requests,
-                    "limit": quota.daily_requests,
-                    "exceeded": daily_stats.total_requests >= quota.daily_requests,
-                    "pct": (
-                        (daily_stats.total_requests / quota.daily_requests * 100)
-                        if quota.daily_requests > 0
-                        else 0
-                    ),
-                },
-                "tokens": {
-                    "current": daily_stats.total_tokens,
-                    "limit": quota.daily_tokens,
-                    "exceeded": daily_stats.total_tokens >= quota.daily_tokens,
-                    "pct": (
-                        (daily_stats.total_tokens / quota.daily_tokens * 100)
-                        if quota.daily_tokens > 0
-                        else 0
-                    ),
-                },
+                "requests": entry(day_requests, quota.daily_requests),
+                "tokens": entry(day_tokens, quota.daily_tokens),
             },
             "monthly": {
-                "requests": {
-                    "current": monthly_stats.total_requests,
-                    "limit": quota.monthly_requests,
-                    "exceeded": monthly_stats.total_requests >= quota.monthly_requests,
-                    "pct": (
-                        (monthly_stats.total_requests / quota.monthly_requests * 100)
-                        if quota.monthly_requests > 0
-                        else 0
-                    ),
-                },
-                "tokens": {
-                    "current": monthly_stats.total_tokens,
-                    "limit": quota.monthly_tokens,
-                    "exceeded": monthly_stats.total_tokens >= quota.monthly_tokens,
-                    "pct": (
-                        (monthly_stats.total_tokens / quota.monthly_tokens * 100)
-                        if quota.monthly_tokens > 0
-                        else 0
-                    ),
-                },
+                "requests": entry(month_requests, quota.monthly_requests),
+                "tokens": entry(month_tokens, quota.monthly_tokens),
             },
         }
-
-        # Set overall exceeded flag
         result["exceeded"] = any(
-            [
-                result["daily"]["requests"]["exceeded"],
-                result["daily"]["tokens"]["exceeded"],
-                result["monthly"]["requests"]["exceeded"],
-                result["monthly"]["tokens"]["exceeded"],
-            ]
+            result[period][metric]["exceeded"]
+            for period in ("daily", "monthly")
+            for metric in ("requests", "tokens")
         )
-
         return result
 
     def get_usage_stats(
@@ -338,7 +381,7 @@ class UsageTracker:
         end_time: Optional[datetime] = None,
     ) -> UsageStats:
         """Get usage statistics for a time period"""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             # Build query
             where_clauses = []
             params = []
@@ -376,7 +419,7 @@ class UsageTracker:
             total_tokens = row[1] or 0
             total_bytes = row[2] or 0
             avg_duration = row[3] or 0.0
-            success_rate = row[4] or 100.0
+            success_rate = 100.0 if row[4] is None else row[4]
 
             # Get top endpoints
             top_endpoints = conn.execute(
@@ -401,9 +444,11 @@ class UsageTracker:
         )
 
     def _check_quotas(self, api_key_id: str) -> None:
-        """Check quotas and trigger alerts if threshold exceeded"""
+        """Trigger alerts if the threshold of a configured quota is exceeded"""
+        if not self.has_quota(api_key_id):
+            return
         quota = self.get_quota(api_key_id)
-        status = self.check_quota_exceeded(api_key_id)
+        status = self._quota_status(quota, api_key_id)
 
         # Check alert thresholds
         for period in ["daily", "monthly"]:
@@ -428,8 +473,9 @@ class UsageTracker:
     ) -> None:
         """Trigger usage alert"""
         # Check if alert already triggered recently (within last hour)
-        with sqlite3.connect(self.db_path) as conn:
-            one_hour_ago = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+        with self._connect() as conn:
+            now = datetime.now(timezone.utc)
+            one_hour_ago = (now - timedelta(hours=1)).isoformat()
 
             existing = conn.execute(
                 """
@@ -448,10 +494,17 @@ class UsageTracker:
                 """
                 INSERT INTO usage_alerts (
                     api_key_id, alert_type, threshold_pct,
-                    current_usage, quota_limit
-                ) VALUES (?, ?, ?, ?, ?)
+                    current_usage, quota_limit, triggered_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (api_key_id, alert_type, threshold_pct, current_usage, quota_limit),
+                (
+                    api_key_id,
+                    alert_type,
+                    threshold_pct,
+                    current_usage,
+                    quota_limit,
+                    now.isoformat(),
+                ),
             )
             conn.commit()
 
@@ -464,7 +517,7 @@ class UsageTracker:
         self, api_key_id: Optional[str] = None, hours: int = 24
     ) -> List[Dict[str, Any]]:
         """Get recent usage alerts"""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
 
             if api_key_id:
@@ -508,7 +561,7 @@ class UsageTracker:
         days: int = 30,
     ) -> List[Dict[str, Any]]:
         """Get daily usage breakdown for trend visualization."""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             where_clauses = ["timestamp >= ?"]
             params: List[Any] = [
                 (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
@@ -555,64 +608,39 @@ class UsageTracker:
 
     def check_global_quota_exceeded(self) -> Dict[str, Any]:
         """Check system-wide global quota against total usage across all keys."""
-        quota = self.get_quota(self.GLOBAL_QUOTA_KEY)
-        now = datetime.now(timezone.utc)
+        return self._quota_status(self.get_quota(self.GLOBAL_QUOTA_KEY))
 
-        daily_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        daily_stats = self.get_usage_stats(start_time=daily_start, end_time=now)
+    def get_usage_by_keys(self, api_key_ids: List[str], days: int = 30) -> dict:
+        """Number of requests of the given keys, by endpoint and by key"""
+        by_endpoint: Dict[str, int] = {}
+        by_key: Dict[str, int] = {}
+        since = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+        with self._connect() as conn:
+            for key_id in api_key_ids:
+                rows = conn.execute(
+                    """
+                    SELECT endpoint, COUNT(*) FROM usage_records
+                    WHERE api_key_id = ? AND timestamp >= ? GROUP BY endpoint
+                    """,
+                    (key_id, since),
+                ).fetchall()
+                for endpoint, count in rows:
+                    by_endpoint[endpoint] = by_endpoint.get(endpoint, 0) + count
+                    by_key[key_id] = by_key.get(key_id, 0) + count
 
-        monthly_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        monthly_stats = self.get_usage_stats(start_time=monthly_start, end_time=now)
+        def most_used_first(counts: Dict[str, int]) -> Dict[str, int]:
+            return dict(sorted(counts.items(), key=lambda item: -item[1]))
 
-        def _pct(current: int, limit: int) -> float:
-            return (current / limit * 100) if limit > 0 else 0.0
-
-        result: Dict[str, Any] = {
-            "exceeded": False,
-            "daily": {
-                "requests": {
-                    "current": daily_stats.total_requests,
-                    "limit": quota.daily_requests,
-                    "exceeded": daily_stats.total_requests >= quota.daily_requests,
-                    "pct": _pct(daily_stats.total_requests, quota.daily_requests),
-                },
-                "tokens": {
-                    "current": daily_stats.total_tokens,
-                    "limit": quota.daily_tokens,
-                    "exceeded": daily_stats.total_tokens >= quota.daily_tokens,
-                    "pct": _pct(daily_stats.total_tokens, quota.daily_tokens),
-                },
-            },
-            "monthly": {
-                "requests": {
-                    "current": monthly_stats.total_requests,
-                    "limit": quota.monthly_requests,
-                    "exceeded": monthly_stats.total_requests >= quota.monthly_requests,
-                    "pct": _pct(monthly_stats.total_requests, quota.monthly_requests),
-                },
-                "tokens": {
-                    "current": monthly_stats.total_tokens,
-                    "limit": quota.monthly_tokens,
-                    "exceeded": monthly_stats.total_tokens >= quota.monthly_tokens,
-                    "pct": _pct(monthly_stats.total_tokens, quota.monthly_tokens),
-                },
-            },
+        return {
+            "period_days": days,
+            "total_requests": sum(by_key.values()),
+            "by_endpoint": most_used_first(by_endpoint),
+            "by_key": most_used_first(by_key),
         }
-
-        result["exceeded"] = any(
-            [
-                result["daily"]["requests"]["exceeded"],
-                result["daily"]["tokens"]["exceeded"],
-                result["monthly"]["requests"]["exceeded"],
-                result["monthly"]["tokens"]["exceeded"],
-            ]
-        )
-
-        return result
 
     def cleanup_old_records(self, days: int = 90) -> int:
         """Clean up usage records older than specified days"""
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
             cursor = conn.execute(
@@ -630,17 +658,20 @@ class UsageTracker:
 
 # Singleton instance
 _usage_tracker: Optional[UsageTracker] = None
+_usage_tracker_lock = threading.Lock()
 
 
 def get_usage_tracker() -> UsageTracker:
     """Get singleton usage tracker instance"""
     global _usage_tracker
-    if _usage_tracker is None:
-        _usage_tracker = UsageTracker()
-    return _usage_tracker
+    with _usage_tracker_lock:  # the first requests may come together
+        if _usage_tracker is None:
+            path = os.getenv("FLAMEHAVEN_USAGE_DB_PATH") or "./data/usage.db"
+            _usage_tracker = UsageTracker(path)
+        return _usage_tracker
 
 
-def reset_usage_tracker() -> None:
-    """Reset singleton (for testing)"""
-    global _usage_tracker
-    _usage_tracker = None
+def usage_tracking_enabled() -> bool:
+    """On by default, switched off with USAGE_TRACKING_ENABLED=false"""
+    value = os.getenv("USAGE_TRACKING_ENABLED", "true")
+    return value.strip().lower() in {"1", "true", "yes", "on"}

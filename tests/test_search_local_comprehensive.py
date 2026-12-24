@@ -491,21 +491,6 @@ class TestBm25CorpusText:
 
 
 # ---------------------------------------------------------------------------
-# _normalize_rrf_score
-# ---------------------------------------------------------------------------
-
-
-class TestNormalizeRrfScore:
-    def test_empty_fused(self, searcher):
-        assert searcher._normalize_rrf_score([]) == 0.0
-
-    def test_with_score(self, searcher):
-        fused = [{"id": "a", "score": 0.9, "rrf_score": 1.0 / 61.0}]
-        score = searcher._normalize_rrf_score(fused)
-        assert 0.0 <= score <= 1.0
-
-
-# ---------------------------------------------------------------------------
 # _get_doc_by_uri
 # ---------------------------------------------------------------------------
 
@@ -758,7 +743,7 @@ class TestLexicalBackstopDocs:
 
 
 class TestRunHybridRerank:
-    def test_returns_docs_and_confidence(self, searcher):
+    def test_returns_docs(self, searcher):
         docs = [
             _make_doc("Python Notes", "python is great"),
             _make_doc("Data Science", "machine learning data"),
@@ -768,17 +753,13 @@ class TestRunHybridRerank:
             ({"uri": docs[0]["uri"]}, 0.9),
             ({"uri": docs[1]["uri"]}, 0.5),
         ]
-        resolved, confidence = searcher._run_hybrid_rerank(
-            "default", "python", sem_results
-        )
-        assert isinstance(resolved, list)
-        assert 0.0 <= confidence <= 1.0
+        resolved = searcher._run_hybrid_rerank("default", "python", sem_results)
+        assert resolved[0] is docs[0]
 
     def test_empty_semantic_results(self, searcher):
         docs = [_make_doc("A", "python content")]
         _inject_docs(searcher, docs)
-        resolved, confidence = searcher._run_hybrid_rerank("default", "python", [])
-        assert isinstance(resolved, list)
+        assert searcher._run_hybrid_rerank("default", "python", []) == docs
 
 
 # ---------------------------------------------------------------------------
@@ -976,9 +957,8 @@ class TestRunMetaAdapt:
 
 class TestFallbackSources:
     def test_fallback_keyword_mode_with_docs(self, searcher):
-        docs = [_make_doc("Python Notes", "python is great")]
         answer, sources = searcher._fallback_sources(
-            "default", "python", "keyword", None, docs
+            "default", "python", "keyword", None
         )
         assert isinstance(answer, str)
         assert isinstance(sources, list)
@@ -988,14 +968,12 @@ class TestFallbackSources:
         _inject_docs(searcher, [doc])
         sem_results = [({"uri": doc["uri"]}, 0.8)]
         answer, sources = searcher._fallback_sources(
-            "default", "machine learning", "semantic", sem_results, [doc]
+            "default", "machine learning", "semantic", sem_results
         )
         assert isinstance(answer, str)
 
     def test_fallback_no_results_returns_generic(self, searcher):
         _inject_docs(searcher, [])
-        answer, sources = searcher._fallback_sources(
-            "default", "xyz", "keyword", None, []
-        )
+        answer, sources = searcher._fallback_sources("default", "xyz", "keyword", None)
         assert isinstance(answer, str)
         assert isinstance(sources, list)

@@ -44,7 +44,7 @@ except ImportError:  # pragma: no cover
 
 _DEFAULT_EXTS = {
     ".md", ".txt", ".pdf", ".docx", ".doc", ".rtf",
-    ".xlsx", ".xls", ".pptx", ".ppt", ".hwp", ".hwpx",
+    ".xlsx", ".xls", ".pptx", ".ppt",
 }
 
 
@@ -84,14 +84,15 @@ def _scan(root: Path, exts: Set[str]) -> Dict[Path, Tuple[int, str]]:
     return out
 
 
-def _upload(base_url: str, api_key: str, store: str, path: Path) -> bool:
+def _upload(base_url: str, api_key: str, store: str, root: Path, path: Path) -> bool:
     try:
         with open(path, "rb") as f:
             r = requests.post(
                 f"{base_url.rstrip('/')}/api/upload/single",
                 headers={"Authorization": f"Bearer {api_key}"},
                 files={"file": (path.name, f, "application/octet-stream")},
-                data={"store": store},
+                # the path keeps files with the same name apart
+                data={"store": store, "path": path.relative_to(root).as_posix()},
                 timeout=30,
             )
         if r.status_code == 200:
@@ -117,7 +118,7 @@ def _upload(base_url: str, api_key: str, store: str, path: Path) -> bool:
 _UPLOADED: Dict[Path, Tuple[int, str]] = {}
 
 
-def _flush(base_url, api_key, store, changed: Set[Path]) -> Set[Path]:
+def _flush(base_url, api_key, store, root: Path, changed: Set[Path]) -> Set[Path]:
     """Upload paths whose CONTENT changed; return the set that failed (retry)."""
     failed: Set[Path] = set()
     for path in sorted(changed):
@@ -134,7 +135,7 @@ def _flush(base_url, api_key, store, changed: Set[Path]) -> Set[Path]:
         if _UPLOADED.get(path) == key:
             # mtime-only / spurious event — content identical, skip
             continue
-        if _upload(base_url, api_key, store, path):
+        if _upload(base_url, api_key, store, root, path):
             _UPLOADED[path] = key
         else:
             failed.add(path)
@@ -160,7 +161,7 @@ def run_polling(root, exts, base_url, api_key, store, poll, debounce) -> None:
         state = current
         if pending and (time.time() - last_change) >= debounce:
             print(f"[watch] flushing {len(pending)} change(s)")
-            failed = _flush(base_url, api_key, store, pending)
+            failed = _flush(base_url, api_key, store, root, pending)
             pending = failed  # retry failures next cycle
 
 
@@ -201,7 +202,7 @@ def run_watchdog(root, exts, base_url, api_key, store, debounce) -> None:
                 batch = set(pending)
                 pending.clear()
                 print(f"[watch] flushing {len(batch)} change(s)")
-                failed = _flush(base_url, api_key, store, batch)
+                failed = _flush(base_url, api_key, store, root, batch)
                 pending.update(failed)
     except KeyboardInterrupt:
         obs.stop()

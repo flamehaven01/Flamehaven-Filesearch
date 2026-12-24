@@ -7,7 +7,7 @@ This directory contains example code demonstrating how to use FLAMEHAVEN FileSea
 ### 1. Basic Usage (`basic_usage.py`)
 
 Demonstrates core library functionality:
-- Initializing SovDefLite
+- Initializing FlamehavenFileSearch
 - Creating stores
 - Uploading files
 - Searching for information
@@ -28,7 +28,7 @@ python examples/basic_usage.py
 
 ### 2. API Client (`api_example.py`)
 
-Shows how to interact with the SovDef API server:
+Shows how to interact with the FLAMEHAVEN FileSearch API server:
 - Using the API client class
 - Uploading files via HTTP
 - Searching via REST API
@@ -41,7 +41,8 @@ Shows how to interact with the SovDef API server:
 export GEMINI_API_KEY="your-api-key"
 uvicorn flamehaven_filesearch.api:app --reload
 
-# Terminal 2: Run example
+# Terminal 2: Run example (a key made with POST /api/admin/keys, or the server's FAS_API_KEY)
+export FLAMEHAVEN_API_KEY="your-server-key"
 python examples/api_example.py
 ```
 
@@ -57,9 +58,9 @@ python examples/api_example.py
 ### Minimal Example (3 lines)
 
 ```python
-from flamehaven_filesearch import SovDefLite
+from flamehaven_filesearch import FlamehavenFileSearch
 
-searcher = SovDefLite(api_key="your-key")
+searcher = FlamehavenFileSearch(api_key="your-key")
 searcher.upload_file("document.pdf")
 result = searcher.search("What are the key points?")
 print(result['answer'])
@@ -69,11 +70,14 @@ print(result['answer'])
 
 ```bash
 # Upload
-curl -X POST "http://localhost:8000/upload" \
+curl -X POST "http://localhost:8000/api/upload/single" \
+  -H "Authorization: Bearer $FLAMEHAVEN_API_KEY" \
   -F "file=@document.pdf"
 
 # Search
-curl "http://localhost:8000/search?q=key+points"
+curl -X POST "http://localhost:8000/api/search" \
+  -H "Authorization: Bearer $FLAMEHAVEN_API_KEY" -H "Content-Type: application/json" \
+  -d '{"query": "key points"}'
 ```
 
 ## Creating Your Own Examples
@@ -81,12 +85,12 @@ curl "http://localhost:8000/search?q=key+points"
 ### Template Structure
 
 ```python
-from flamehaven_filesearch import SovDefLite
+from flamehaven_filesearch import FlamehavenFileSearch
 import os
 
 # 1. Setup
 api_key = os.getenv("GEMINI_API_KEY")
-searcher = SovDefLite(api_key=api_key)
+searcher = FlamehavenFileSearch(api_key=api_key)
 
 # 2. Upload
 result = searcher.upload_file("your_file.pdf")

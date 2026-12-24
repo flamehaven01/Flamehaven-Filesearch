@@ -1,6 +1,6 @@
 # Obsidian Light Mode
 
-`Flamehaven-Filesearch` now supports a Markdown-first Obsidian ingestion path aimed at dense local vaults such as `STRUCTURA`.
+`Flamehaven-Filesearch` has a Markdown-first way to index Obsidian vaults, also dense ones.
 
 This mode is intentionally light:
 
@@ -22,7 +22,7 @@ When `obsidian_light_mode` is enabled for `.md` files, the ingest path:
 
 This produces better note-level retrieval than legacy fixed `800`-character chunking.
 
-## Features Added In The Current Unreleased Cycle
+## Features
 
 - Obsidian-specific metadata extraction
 - Context-aware answer synthesis for semantic and provider-RAG paths
@@ -60,7 +60,7 @@ export OBSIDIAN_RESPLIT_OVERLAP_CHARS=160
 
 ## Retrieval Behavior
 
-The retrieval stack is now effectively:
+A search goes through:
 
 1. Exact note resolution
 2. Hybrid BM25 + semantic retrieval
@@ -80,5 +80,5 @@ This matters for dense vaults where many related notes share vocabulary.
 
 - Treat the vault Markdown as the only source of truth.
 - Re-index incrementally rather than maintaining a second manual memory store.
-- Validate retrieval quality first on a dense folder such as `Library/Reserach Thesis`.
+- Validate retrieval quality first on one dense folder.
 - Promote proven settings to the full vault only after query checks pass.

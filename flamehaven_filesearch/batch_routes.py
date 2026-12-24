@@ -12,13 +12,14 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from .auth import APIKeyInfo
 from .core import FlamehavenFileSearch
-from .exceptions import FileSearchException
+from .exceptions import FileSearchException, SearchError
 from .metrics import MetricsCollector
 from .middlewares import get_request_id
-from .security import get_current_api_key
+from .security import require_permission, require_store
 from .validators import validate_search_request
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,10 @@ class BatchSearchRequest(BaseModel):
     queries: List[BatchSearchQuery] = Field(..., description="List of search queries")
     mode: str = Field(default="sequential", description="sequential or parallel")
     max_results: int = Field(
-        default=5, ge=1, le=10, description="Max results per query"
+        default=5,
+        ge=1,
+        le=10,
+        description="Max results per query (never more than MAX_SOURCES)",
     )
 
 
@@ -81,7 +85,7 @@ class BatchSearchResponse(BaseModel):
 async def batch_search(
     request: Request,
     batch_request: BatchSearchRequest,
-    api_key: APIKeyInfo = Depends(get_current_api_key),
+    api_key: APIKeyInfo = Depends(require_permission("search")),
 ):
     """
     Search multiple queries in a single request (Rate limited: 100/min)
@@ -116,6 +120,9 @@ async def batch_search(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Maximum 100 queries per batch",
         )
+
+    for query in batch_request.queries:
+        require_store(api_key, query.store)
 
     # Sort by priority if parallel mode
     queries = batch_request.queries
@@ -210,24 +217,11 @@ async def _execute_single_search(
         # Validate search request
         validate_search_request(query_obj.query)
 
-        # Perform search
-        # asyncio.to_thread is available on Py3.9+; provide fallback for older runtimes
-        if hasattr(asyncio, "to_thread"):
-            result = await asyncio.to_thread(
-                searcher.search,
-                query_obj.query,
-                store_name=query_obj.store,
-                max_sources=max_results,
-            )
-        else:  # pragma: no cover - legacy Python guard
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(
-                None,
-                searcher.search,
-                query_obj.query,
-                query_obj.store,
-                max_results,
-            )
+        result = await run_in_threadpool(
+            searcher.search, query_obj.query, store_name=query_obj.store
+        )
+        if result.get("status") == "error":
+            raise SearchError(result.get("message") or "Search failed")
 
         duration = time.time() - query_start
 
@@ -236,7 +230,7 @@ async def _execute_single_search(
             store=query_obj.store,
             status="success",
             answer=result.get("answer"),
-            sources=result.get("sources"),
+            sources=(result.get("sources") or [])[:max_results],
             duration_ms=round(duration * 1000, 2),
             error=None,
         )

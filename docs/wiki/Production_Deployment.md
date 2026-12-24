@@ -15,28 +15,31 @@ observable environment. Adjust to match your infrastructure.
 
 - Reverse proxy terminates TLS (nginx, Traefik, Cloudflare).
 - API runs as non-root user.
-- Persistent storage mounted at `/data/documents`.
+- Persistent storage mounted at `/app/data`.
 
 ---
 
 ## 2. Docker Deployment
 
 ```bash
-docker build -t flamehaven-filesearch:1.4.0 .
+docker build -t flamehaven-filesearch:1.7.0 .
 
 docker run -d --name flamehaven \
   -p 8000:8000 \
   -e GEMINI_API_KEY=$GEMINI_API_KEY \
+  -e FLAMEHAVEN_ADMIN_KEY=$FLAMEHAVEN_ADMIN_KEY \
   -e DEFAULT_MODEL=gemini-2.5-flash \
   -e ENVIRONMENT=production \
   -v /srv/flamehaven/data:/app/data \
-  flamehaven-filesearch:1.4.0
+  flamehaven-filesearch:1.7.0
 ```
 
 **Tips**
 
+- Keep the volume: `/app/data` holds the documents (`PERSIST_PATH=/app/data/index`
+  in the image), the API keys and the usage data.
+- `FLAMEHAVEN_ADMIN_KEY` is needed to create API keys (`POST /api/admin/keys`).
 - Use `--restart unless-stopped`.
-- Set `LOG_LEVEL=info` to reduce noise.
 - On Kubernetes, add readiness probe hitting `/health`.
 
 ---
@@ -51,8 +54,10 @@ Description=Flamehaven FileSearch API
 After=network.target
 
 [Service]
-Environment="GEMINI_API_KEY=/etc/secrets/gemini.key"
+# GEMINI_API_KEY=... and FLAMEHAVEN_ADMIN_KEY=..., readable for root only
+EnvironmentFile=/etc/flamehaven.env
 Environment="ENVIRONMENT=production"
+Environment="PERSIST_PATH=/srv/flamehaven/data/index"
 WorkingDirectory=/opt/flamehaven
 ExecStart=/opt/flamehaven/.venv/bin/flamehaven-api
 User=flamehaven
@@ -88,7 +93,11 @@ server {
 }
 ```
 
-Enable HTTP/2 and OCSP stapling for best performance.
+nginx refuses uploads above 1 MB unless `client_max_body_size` is set (e.g. `51m`).
+
+Wrong keys and rate limits are counted per address. If the proxy runs on another
+computer or in another container, set `FORWARDED_ALLOW_IPS` to its address; otherwise the
+server sees all visitors as one.
 
 ---
 
@@ -96,22 +105,26 @@ Enable HTTP/2 and OCSP stapling for best performance.
 
 | Scenario | Recommendation |
 |----------|---------------|
-| < 50 req/min | Single instance (Uvicorn, 2 workers) |
-| 50–500 req/min | Gunicorn with `--workers $(CPU*2)` + `--worker-class uvicorn.workers.UvicornWorker` |
-| > 500 req/min | Horizontal scaling behind load balancer; externalize cache (Redis) |
+| Default | One instance with one worker |
+| More load | Separate instances with separate `PERSIST_PATH` folders, e.g. one per team |
 
-Set RATE limits more aggressively when running multiple replicas to avoid
-exhausting Gemini quota.
+The index lives in the memory of one process. Several workers or replicas do not
+see each other's uploads, and with the same `PERSIST_PATH` they overwrite each
+other's files. `flamehaven-api` therefore always starts one worker; do not run
+the app with several workers through Uvicorn or Gunicorn. Uploads and searches
+run in threads, so the server keeps answering while a large file is read.
 
 ---
 
 ## 6. Observability
 
-1. **Metrics** – Scrape `/prometheus` (requires `FLAMEHAVEN_METRICS_ENABLED=1` and admin access unless internal). Example configuration for Prometheus:
+1. **Metrics** – Scrape `/prometheus` (requires `FLAMEHAVEN_METRICS_ENABLED=1` and an admin key, unless Prometheus runs on the same computer). Example configuration for Prometheus:
    ```yaml
    - job_name: flamehaven
      scrape_interval: 15s
      metrics_path: /prometheus
+     authorization:
+       credentials_file: /etc/prometheus/flamehaven_admin_key
      static_configs:
        - targets: ['flamehaven:8000']
    ```
@@ -143,7 +156,8 @@ VISION_PROVIDER=auto
 **Notes**
 
 - Tables are auto-created on startup.
-- The vector backend requires the `pgvector` extension.
+- The vector backend requires the `pgvector` extension; it is created if the user may do so.
+- Documents are loaded into memory at the start. Several servers may share a database.
 - Set `VECTOR_BACKEND=memory` to keep vectors in-process.
 - Use a dedicated schema to isolate Flamehaven metadata.
 - Restrict network access to the database host only.
@@ -152,8 +166,10 @@ VISION_PROVIDER=auto
 
 ## 8. Backups & Disaster Recovery
 
-- **Documents**: If using local storage, back up `/srv/flamehaven/data`. Consider
-  object storage (S3, GCS) for durability.
+- **Documents**: Back up the `PERSIST_PATH` folder (`/srv/flamehaven/data` above).
+  A file there that cannot be read at startup is kept as
+  `*.unreadable-<time>` and reported in the log as an error; the store starts
+  empty.
 - **Configuration**: Store `.env.production` in secure secret manager.
 - **Rotation**: Regenerate Gemini API key every 90 days. Update secrets via
   CI/CD pipeline.
@@ -162,7 +178,9 @@ VISION_PROVIDER=auto
 
 ## 9. Security Hardening
 
-- Run container as non-root (`USER 1000`).
+- What the server does itself, and what it does not: [SECURITY.md](../../SECURITY.md).
+- Give each person or program its own key, limited with `store:NAME`.
+- Run container as non-root (`docker run --user 1000`, with a data folder of that user).
 - Enable `ufw`/`iptables` to allow ingress only on 80/443.
 - Add WAF rules for `/api/upload/*`.
 - Periodically run `gitleaks` and `trufflehog` (already configured in CI).
@@ -179,5 +197,3 @@ VISION_PROVIDER=auto
 - [ ] Backups tested.
 - [ ] Runbook stored with the operations team.
 
-With these steps you can safely run Flamehaven FileSearch in production for
-internal knowledge bases or customer-facing search experiences.

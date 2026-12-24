@@ -5,7 +5,6 @@ Provides:
 - API key generation and validation
 - SQLite-based key storage with hashing
 - Per-key metadata (permissions, rate limits)
-- Audit logging of key usage
 """
 
 import hashlib
@@ -22,16 +21,32 @@ from typing import List, Optional, Tuple
 import jwt
 
 from .encryption import encryption_service
+from .oauth import oauth_has_admin, token_info
 
 logger = logging.getLogger(__name__)
 
-# Absolute path derived from this module's location — always points to
-# D:\Sanctum\Flamehaven-Filesearch\data\flamehaven.db regardless of CWD.
-# Override with FLAMEHAVEN_DB_PATH env var if needed.
+
+def default_db_path(root: Path) -> str:
+    """Database under the folder the package is in, or under the working directory
+
+    An installed package lies in site-packages, which is replaced with the
+    environment, so only a source checkout keeps its keys beside the package. A
+    database that an earlier version left there is still used.
+    """
+    beside_package = root / "data" / "flamehaven.db"
+    if (root / "pyproject.toml").exists() or beside_package.exists():
+        return str(beside_package)
+    return str(Path.cwd() / "data" / "flamehaven.db")
+
+
+# Override with the FLAMEHAVEN_DB_PATH env var
 _DEFAULT_DB_PATH: str = os.getenv(
-    "FLAMEHAVEN_DB_PATH",
-    str(Path(__file__).resolve().parent.parent / "data" / "flamehaven.db"),
+    "FLAMEHAVEN_DB_PATH", default_db_path(Path(__file__).resolve().parent.parent)
 )
+
+
+class KeyDatabaseError(RuntimeError):
+    """The key database cannot be read, so nothing is known about the key"""
 
 
 class APIKeyInfo:
@@ -106,35 +121,11 @@ class APIKeyManager:
             """
             )
 
-            # Create api_key_usage table for audit logging
-            cursor.execute(
-                """
-                CREATE TABLE IF NOT EXISTS api_key_usage (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    api_key_id TEXT NOT NULL,
-                    request_id TEXT NOT NULL,
-                    endpoint TEXT,
-                    method TEXT,
-                    status_code INTEGER,
-                    duration_ms INTEGER,
-                    timestamp TEXT NOT NULL,
-                    FOREIGN KEY(api_key_id) REFERENCES api_keys(id)
-                )
-            """
-            )
-
             # Create index for faster lookups
             cursor.execute(
                 """
                 CREATE INDEX IF NOT EXISTS idx_api_keys_user_id
                 ON api_keys(user_id)
-            """
-            )
-
-            cursor.execute(
-                """
-                CREATE INDEX IF NOT EXISTS idx_api_key_usage_key_id
-                ON api_key_usage(api_key_id)
             """
             )
 
@@ -174,11 +165,12 @@ class APIKeyManager:
         key_hash = self._hash_key(plain_key)
 
         now = datetime.now(timezone.utc)
-        created_at = now.isoformat() + "Z"
+        created_at = now.isoformat().replace("+00:00", "Z")
         expires_at = None
 
-        if expires_in_days:
-            expires_at = (now + timedelta(days=expires_in_days)).isoformat() + "Z"
+        if expires_in_days is not None:
+            expires_at = now + timedelta(days=expires_in_days)
+            expires_at = expires_at.isoformat().replace("+00:00", "Z")
 
         safe_name = encryption_service.encrypt(name)
         safe_user_id = encryption_service.encrypt(user_id)
@@ -220,12 +212,30 @@ class APIKeyManager:
             logger.error("Failed to generate API key: %s", e)
             raise
 
+    @staticmethod
+    def _is_expired(expires_at: Optional[str]) -> bool:
+        """True once expires_at (UTC) has passed, or if it cannot be read."""
+        if not expires_at:
+            return False
+        try:
+            # generate_key stores "...+00:00Z"
+            limit = datetime.fromisoformat(expires_at.rstrip("Z"))
+        except ValueError:
+            logger.error("Unreadable key expiry, key refused: %r", expires_at)
+            return True
+        if limit.tzinfo is None:
+            limit = limit.replace(tzinfo=timezone.utc)
+        return datetime.now(timezone.utc) >= limit
+
     def validate_key(self, plain_key: str) -> Optional[APIKeyInfo]:
         """
         Validate API key and return metadata
 
         Returns:
             APIKeyInfo if valid and active, None otherwise
+
+        Raises:
+            KeyDatabaseError: the database cannot be read
         """
         key_hash = self._hash_key(plain_key)
 
@@ -235,7 +245,7 @@ class APIKeyManager:
                 cursor.execute(
                     """
                     SELECT id, name, user_id, created_at, last_used, is_active,
-                           rate_limit_per_minute, permissions
+                           rate_limit_per_minute, permissions, expires_at
                     FROM api_keys
                     WHERE key_hash = ?
                     """,
@@ -256,6 +266,7 @@ class APIKeyManager:
                     is_active,
                     rate_limit,
                     perms_json,
+                    expires_at,
                 ) = row
 
                 # Normalize SQLite boolean (0/1) to Python bool
@@ -266,40 +277,49 @@ class APIKeyManager:
                     logger.warning("Attempted use of inactive key: %s", key_id)
                     return None
 
-                # Check if key has expired
-                # (expiration check can be added here)
+                if self._is_expired(expires_at):
+                    logger.warning("Attempted use of expired key: %s", key_id)
+                    return None
 
                 # Update last_used timestamp
-                now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-                cursor.execute(
-                    "UPDATE api_keys SET last_used = ? WHERE id = ?",
-                    (now, key_id),
-                )
-                conn.commit()
+                self._touch_key(conn, key_id, last_used)
 
-                decrypted_name = encryption_service.decrypt(name) or name
-                decrypted_user_id = encryption_service.decrypt(user_id) or user_id
-                try:
-                    permissions = json.loads(
-                        encryption_service.decrypt(perms_json) or perms_json
+                return self._row_to_key_info(
+                    (
+                        key_id,
+                        name,
+                        user_id,
+                        created_at,
+                        last_used,
+                        is_active,
+                        rate_limit,
+                        perms_json,
                     )
-                except Exception:
-                    permissions = json.loads(perms_json) if perms_json else []
-
-                return APIKeyInfo(
-                    key_id=key_id,
-                    name=decrypted_name,
-                    user_id=decrypted_user_id,
-                    created_at=created_at,
-                    last_used=last_used,
-                    is_active=is_active,
-                    rate_limit_per_minute=rate_limit,
-                    permissions=permissions,
                 )
 
         except sqlite3.Error as e:
             logger.error("Database error validating key: %s", e)
-            return None
+            raise KeyDatabaseError("API key database unavailable") from e
+
+    @staticmethod
+    def _touch_key(
+        conn: sqlite3.Connection, key_id: str, last_used: Optional[str]
+    ) -> None:
+        """Note the time of use, to the minute: a write at each request is slow.
+
+        A busy database is no reason to refuse the key.
+        """
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        if last_used and last_used[:16] == now[:16]:
+            return
+        try:
+            conn.execute("PRAGMA busy_timeout = 100")
+            conn.execute(
+                "UPDATE api_keys SET last_used = ? WHERE id = ?", (now, key_id)
+            )
+            conn.commit()
+        except sqlite3.OperationalError as e:
+            logger.warning("Could not note the use of key %s: %s", key_id, e)
 
     def revoke_key(self, key_id: str) -> bool:
         """Revoke API key"""
@@ -326,11 +346,14 @@ class APIKeyManager:
 
     @staticmethod
     def _decode_permissions(perms_json: Optional[str]) -> List[str]:
-        """Decrypt + parse permissions JSON; fallback to raw parse on decrypt failure."""
+        """Decrypt + parse permissions JSON; none if they cannot be read."""
+        if not perms_json:
+            return []
         try:
-            return json.loads(encryption_service.decrypt(perms_json) or perms_json)
-        except Exception:
-            return json.loads(perms_json) if perms_json else []
+            return json.loads(encryption_service.decrypt(perms_json))
+        except ValueError:
+            logger.error("Unreadable key permissions; was FLAMEHAVEN_ENC_KEY changed?")
+            return []
 
     @staticmethod
     def _row_to_key_info(row: tuple) -> "APIKeyInfo":
@@ -359,152 +382,16 @@ class APIKeyManager:
                     SELECT id, name, user_id, created_at, last_used, is_active,
                            rate_limit_per_minute, permissions
                     FROM api_keys
-                    WHERE user_id = ?
                     ORDER BY created_at DESC
-                    """,
-                    (user_id,),
+                    """
                 )
-                return [self._row_to_key_info(row) for row in cursor.fetchall()]
+                # user_id may be stored encrypted, so SQL cannot compare it
+                keys = [self._row_to_key_info(row) for row in cursor.fetchall()]
+                return [key for key in keys if key.user_id == user_id]
 
         except sqlite3.Error as e:
             logger.error("Database error listing keys: %s", e)
             return []
-
-    def log_usage(
-        self,
-        api_key_id: str,
-        request_id: str,
-        endpoint: str,
-        method: str,
-        status_code: int,
-        duration_ms: int,
-    ):
-        """Log API key usage for audit trail"""
-        try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-                timestamp = (
-                    datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-                )
-                safe_request_id = encryption_service.encrypt(request_id)
-
-                cursor.execute(
-                    """
-                    INSERT INTO api_key_usage
-                    (api_key_id, request_id, endpoint, method, status_code,
-                     duration_ms, timestamp)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        api_key_id,
-                        safe_request_id,
-                        endpoint,
-                        method,
-                        status_code,
-                        duration_ms,
-                        timestamp,
-                    ),
-                )
-                conn.commit()
-
-        except sqlite3.Error as e:
-            logger.error("Error logging usage: %s", e)
-
-    def get_usage_stats(self, user_id: Optional[str] = None, days: int = 30) -> dict:
-        """Get usage statistics"""
-        try:
-            with sqlite3.connect(self.db_path) as conn:
-                cursor = conn.cursor()
-
-                # Total requests
-                if user_id:
-                    cursor.execute(
-                        """
-                        SELECT COUNT(*) FROM api_key_usage u
-                        JOIN api_keys k ON u.api_key_id = k.id
-                        WHERE k.user_id = ?
-                        AND datetime(u.timestamp) > datetime('now', '-' || ? || ' days')
-                        """,
-                        (user_id, days),
-                    )
-                else:
-                    cursor.execute(
-                        """
-                        SELECT COUNT(*) FROM api_key_usage
-                        WHERE datetime(timestamp) > datetime('now', '-' || ? || ' days')
-                        """,
-                        (days,),
-                    )
-
-                total_requests = cursor.fetchone()[0]
-
-                # Requests by endpoint
-                if user_id:
-                    cursor.execute(
-                        """
-                        SELECT endpoint, COUNT(*) as count FROM api_key_usage u
-                        JOIN api_keys k ON u.api_key_id = k.id
-                        WHERE k.user_id = ?
-                        AND datetime(u.timestamp) > datetime('now', '-' || ? || ' days')
-                        GROUP BY endpoint
-                        ORDER BY count DESC
-                        """,
-                        (user_id, days),
-                    )
-                else:
-                    cursor.execute(
-                        """
-                        SELECT endpoint, COUNT(*) as count FROM api_key_usage
-                        WHERE datetime(timestamp) > datetime('now', '-' || ? || ' days')
-                        GROUP BY endpoint
-                        ORDER BY count DESC
-                        """,
-                        (days,),
-                    )
-
-                by_endpoint = {row[0]: row[1] for row in cursor.fetchall()}
-
-                # Requests by key
-                if user_id:
-                    cursor.execute(
-                        """
-                        SELECT api_key_id, COUNT(*) as count FROM api_key_usage u
-                        JOIN api_keys k ON u.api_key_id = k.id
-                        WHERE k.user_id = ?
-                        AND datetime(u.timestamp) > datetime('now', '-' || ? || ' days')
-                        GROUP BY api_key_id
-                        ORDER BY count DESC
-                        """,
-                        (user_id, days),
-                    )
-                else:
-                    cursor.execute(
-                        """
-                        SELECT api_key_id, COUNT(*) as count FROM api_key_usage
-                        WHERE datetime(timestamp) > datetime('now', '-' || ? || ' days')
-                        GROUP BY api_key_id
-                        ORDER BY count DESC
-                        """,
-                        (days,),
-                    )
-
-                by_key = {row[0]: row[1] for row in cursor.fetchall()}
-
-                return {
-                    "period_days": days,
-                    "total_requests": total_requests,
-                    "by_endpoint": by_endpoint,
-                    "by_key": by_key,
-                }
-
-        except sqlite3.Error as e:
-            logger.error("Error getting usage stats: %s", e)
-            return {
-                "period_days": days,
-                "total_requests": 0,
-                "by_endpoint": {},
-                "by_key": {},
-            }
 
 
 # Global instance
@@ -523,18 +410,26 @@ def bootstrap_api_key(plain_key: str, name: str = "env-bootstrap") -> bool:
     """
     Ensure plain_key exists in the DB with full search/upload permissions.
     No-op if the key is already present. Called at server startup when
-    FAS_API_KEY is set in env, so the configured key survives restarts.
+    FAS_API_KEY is set in env, so the configured key survives restarts. A key that
+    was configured before and is not the configured one any more is removed.
     Returns True if inserted, False if already present.
     """
     mgr = get_key_manager()
     key_hash = mgr._hash_key(plain_key)
     try:
         with sqlite3.connect(mgr.db_path) as conn:
+            replaced = conn.execute(
+                "DELETE FROM api_keys WHERE substr(id, 1, 7) = 'key_bs_' "
+                "AND key_hash <> ?",
+                (key_hash,),
+            ).rowcount
+            if replaced:
+                logger.info("[Bootstrap] Removed %d replaced API key(s)", replaced)
             if conn.execute(
                 "SELECT id FROM api_keys WHERE key_hash = ?", (key_hash,)
             ).fetchone():
                 return False
-            key_id = f"key_bs_{plain_key[-8:]}"
+            key_id = f"key_bs_{key_hash[:12]}"
             now = datetime.now(timezone.utc)
             permissions = ["upload", "search", "stores"]
             conn.execute(
@@ -547,9 +442,9 @@ def bootstrap_api_key(plain_key: str, name: str = "env-bootstrap") -> bool:
                     encryption_service.encrypt(name),
                     key_hash,
                     encryption_service.encrypt("bootstrap"),
-                    now.isoformat() + "Z",
+                    now.isoformat().replace("+00:00", "Z"),
                     None,
-                    100,
+                    0,  # no limit of its own, the *_RATE_LIMIT settings apply
                     encryption_service.encrypt(json.dumps(permissions)),
                     None,
                     now.timestamp(),
@@ -583,7 +478,10 @@ _iam_provider: Optional[IAMProvider] = None
 
 
 class OIDCIAMProvider(IAMProvider):
-    """OIDC-based admin token validator (HS256 shared secret)."""
+    """OIDC-based admin token validator (HS256 shared secret).
+
+    The token must carry an admin role or scope, see oauth_permissions().
+    """
 
     def __init__(self, secret: str, issuer: Optional[str], audience: Optional[str]):
         self.secret = secret
@@ -601,9 +499,11 @@ class OIDCIAMProvider(IAMProvider):
                 issuer=self.issuer,
                 options=options,
             )
-            return (
-                payload.get("sub") or payload.get("preferred_username") or "oidc-admin"
-            )
+            info = token_info(payload)
+            if oauth_has_admin(info):
+                return info.subject
+            logger.warning("[OIDC] Token of %s has no admin role", info.subject)
+            return None
         except Exception as exc:
             logger.debug("[OIDC] Token validation failed: %s", exc)
             return None

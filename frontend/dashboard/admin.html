@@ -42,6 +42,10 @@
     /* Modal */
     #key-modal { transition: opacity 0.2s; }
   </style>
+  <script>
+    // Names of stores, files and keys come from users: escape before innerHTML.
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  </script>
 </head>
 <body class="bg-background-dark font-display text-text-main-dark">
 
@@ -77,7 +81,7 @@
           </div>
           <div class="flex flex-col">
             <span class="text-text-main-dark text-base font-bold">Filesearch Ops</span>
-            <span class="text-text-secondary-dark text-xs">v1.6.5</span>
+            <span class="text-text-secondary-dark text-xs">v1.7.0</span>
           </div>
         </div>
         <nav class="flex flex-col gap-1 mt-2">
@@ -363,8 +367,8 @@
           }
           if (listEl) listEl.innerHTML = names.map(s => `
             <div class="flex items-center justify-between px-4 py-2.5 rounded-lg border border-border-dark bg-surface-dark/40 fade-in">
-              <span class="text-text-main-dark text-sm font-mono">${s}</span>
-              <button class="delete-store-btn flex items-center gap-1 px-2.5 py-1 rounded-lg text-text-secondary-dark hover:text-error hover:bg-error/10 transition-colors text-xs" data-store="${s}">
+              <span class="text-text-main-dark text-sm font-mono">${esc(s)}</span>
+              <button class="delete-store-btn flex items-center gap-1 px-2.5 py-1 rounded-lg text-text-secondary-dark hover:text-error hover:bg-error/10 transition-colors text-xs" data-store="${esc(s)}">
                 <span class="material-symbols-outlined text-sm">delete</span>
                 Delete
               </button>
@@ -421,23 +425,23 @@
       // ---- Ops tab ----
       const usageStat = (label, value, sub = "") => `
         <div class="rounded-lg border border-border-dark bg-surface-dark/40 p-4">
-          <p class="text-text-secondary-dark text-xs font-semibold uppercase tracking-wider mb-1">${label}</p>
-          <p class="text-text-main-dark text-xl font-bold">${value}</p>
-          ${sub ? `<p class="text-text-secondary-dark text-xs mt-0.5">${sub}</p>` : ""}
+          <p class="text-text-secondary-dark text-xs font-semibold uppercase tracking-wider mb-1">${esc(label)}</p>
+          <p class="text-text-main-dark text-xl font-bold">${esc(value)}</p>
+          ${sub ? `<p class="text-text-secondary-dark text-xs mt-0.5">${esc(sub)}</p>` : ""}
         </div>`;
 
       document.getElementById("btn-refresh-usage")?.addEventListener("click", async () => {
         const grid = document.getElementById("usage-stats-grid");
         if (grid) grid.innerHTML = `<p class="text-text-secondary-dark text-sm col-span-3">Loading...</p>`;
         try {
-          const resp = await fetch("/api/admin/usage", { headers: authHeaders() });
+          const resp = await fetch("/api/admin/usage/detailed?hours=720", { headers: authHeaders() });
           if (!resp.ok) {
             const msg = resp.status === 403 ? "Admin token required" : `HTTP ${resp.status}`;
             if (grid) grid.innerHTML = `<p class="text-error text-sm col-span-3">${msg}</p>`;
             return;
           }
           const d = await resp.json();
-          const rate = d.success_rate != null ? `${(d.success_rate * 100).toFixed(1)}%` : "--";
+          const rate = d.success_rate != null ? `${d.success_rate.toFixed(1)}%` : "--";
           const dur  = d.avg_duration_ms != null ? `${d.avg_duration_ms.toFixed(0)} ms` : "--";
           const gb   = d.total_bytes != null ? `${(d.total_bytes / 1e9).toFixed(2)} GB` : "--";
           if (grid) grid.innerHTML =
@@ -523,17 +527,17 @@
         keyBody.innerHTML = filtered.map(k => {
           const perms = Array.isArray(k.permissions) ? k.permissions : [];
           const permBadges = perms.map(p =>
-            `<span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-xs font-mono">${p}</span>`
+            `<span class="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-xs font-mono">${esc(p)}</span>`
           ).join(" ");
           const isActive = k.is_active !== false;
 
           return `
           <tr class="fade-in">
-            <td class="px-5 py-3 text-text-main-dark font-medium text-sm">${k.name || "—"}</td>
+            <td class="px-5 py-3 text-text-main-dark font-medium text-sm">${esc(k.name || "—")}</td>
             <td class="px-5 py-3">
               <div class="flex items-center gap-1.5">
-                <code class="text-text-secondary-dark text-xs font-mono">${(k.id || "").slice(0, 12)}...</code>
-                <button class="copy-id-btn text-text-secondary-dark hover:text-primary transition-colors" data-copyval="${k.id || ""}" title="Copy full ID">
+                <code class="text-text-secondary-dark text-xs font-mono">${esc((k.id || "").slice(0, 12))}...</code>
+                <button class="copy-id-btn text-text-secondary-dark hover:text-primary transition-colors" data-copyval="${esc(k.id)}" title="Copy full ID">
                   <span class="material-symbols-outlined text-xs">content_copy</span>
                 </button>
               </div>
@@ -548,7 +552,7 @@
             </td>
             <td class="px-5 py-3 text-text-secondary-dark text-xs">${formatDate(k.created_at)}</td>
             <td class="px-5 py-3 text-right">
-              <button class="revoke-btn p-1.5 rounded-lg hover:bg-error/20 text-text-secondary-dark hover:text-error transition-colors" data-key="${k.id}" title="Revoke key">
+              <button class="revoke-btn p-1.5 rounded-lg hover:bg-error/20 text-text-secondary-dark hover:text-error transition-colors" data-key="${esc(k.id)}" title="Revoke key">
                 <span class="material-symbols-outlined text-base">delete</span>
               </button>
             </td>

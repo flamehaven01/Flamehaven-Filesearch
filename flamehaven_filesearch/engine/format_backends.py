@@ -16,14 +16,16 @@ etc.) are still guarded with ImportError inside each backend.
 import logging
 import subprocess
 from abc import ABC, abstractmethod
-from typing import Dict, List, Optional, Set, Type
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Type
 
+from ..guard import without_comments
 from .format_parsers import (
     extract_csv,
     extract_html,
     extract_image,
     extract_latex,
     extract_vtt,
+    read_text,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,8 +59,7 @@ class AbstractFormatBackend(ABC):
 
     def _read_plain(self, file_path: str) -> str:
         try:
-            with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
-                return fh.read()
+            return read_text(file_path)
         except OSError:
             return ""
 
@@ -123,9 +124,9 @@ class PDFBackend(AbstractFormatBackend):
             import fitz
 
             doc = fitz.open(file_path)
-            pages = [p.get_text() for p in doc if p.get_text().strip()]
+            pages = [_visible_pdf_text(page) for page in doc]
             doc.close()
-            return "\n\n".join(pages)
+            return "\n\n".join(page for page in pages if page.strip())
         except ImportError:
             return ""
         except Exception as exc:
@@ -161,9 +162,10 @@ class DOCXBackend(AbstractFormatBackend):
             import docx
         except ImportError:
             self._warn_missing("python-docx", "parsers")
-            return self._read_plain(file_path)
+            return ""  # a zip archive: read as text it is noise
         try:
             document = docx.Document(file_path)
+            _remove_hidden_runs(document)
             blocks = [p.text for p in document.paragraphs if p.text.strip()]
             for table in document.tables:
                 blocks.extend(_table_rows(table))
@@ -231,7 +233,7 @@ class XLSXBackend(AbstractFormatBackend):
             import openpyxl
         except ImportError:
             self._warn_missing("openpyxl", "parsers")
-            return self._read_plain(file_path)
+            return ""  # a zip archive: read as text it is noise
         wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
         try:
             lines: List[str] = []
@@ -282,8 +284,7 @@ class RTFBackend(AbstractFormatBackend):
         except ImportError:
             self._warn_missing("striprtf", "parsers")
             return self._read_plain(file_path)
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
-            return rtf_to_text(fh.read())
+        return rtf_to_text(read_text(file_path))
 
 
 class HTMLBackend(AbstractFormatBackend):
@@ -343,7 +344,10 @@ class PlainTextBackend(AbstractFormatBackend):
     }
 
     def extract(self, file_path: str) -> str:
-        return self._read_plain(file_path)
+        text = self._read_plain(file_path)
+        if file_path.lower().endswith((".md", ".qmd", ".rmd")):
+            return without_comments(text)
+        return text
 
 
 # ---------------------------------------------------------------------------
@@ -369,6 +373,98 @@ _ALL_BACKENDS: List[Type[AbstractFormatBackend]] = [
 # ---------------------------------------------------------------------------
 # Private helpers shared by multiple backends
 # ---------------------------------------------------------------------------
+
+
+# Letters of this size are dots, on paper and on a screen
+_DOT_SIZE_PT = 1
+
+
+def _remove_hidden_runs(document: object) -> None:
+    """Take text out of a Word document that is hidden, tiny or white on white."""
+    from docx.oxml.ns import qn
+
+    body = document.element.body  # type: ignore[attr-defined]
+    for run in list(body.iter(qn("w:r"))):
+        looks = run.find(qn("w:rPr"))
+        if looks is None:
+            continue
+        vanish = looks.find(qn("w:vanish"))
+        hidden = vanish is not None and vanish.get(qn("w:val")) not in ("0", "false")
+        size = looks.find(qn("w:sz"))
+        if size is not None:
+            half_points = size.get(qn("w:val")) or ""
+            hidden |= half_points.isdigit() and int(half_points) <= 2 * _DOT_SIZE_PT
+        color = looks.find(qn("w:color"))
+        if color is not None and (color.get(qn("w:val")) or "").upper() == "FFFFFF":
+            # white letters are normal on a colored background
+            hidden |= not _has_background(run, qn)
+        if hidden:
+            run.getparent().remove(run)
+
+
+def _has_background(run: object, qn: Callable[[str], str]) -> bool:
+    """True if a Word run stands, or may stand, on a color."""
+    element = run
+    while element is not None:
+        for looks in ("w:rPr", "w:pPr", "w:tcPr", "w:tblPr"):
+            found = element.find(qn(looks))  # type: ignore[attr-defined]
+            if found is not None and any(
+                found.find(qn(name)) is not None
+                for name in ("w:shd", "w:highlight", "w:tblStyle")
+            ):
+                return True
+        if element.tag == qn("w:txbxContent"):  # type: ignore[attr-defined]
+            return True  # the color of a text box is set elsewhere
+        element = element.getparent()  # type: ignore[attr-defined]
+    return False
+
+
+def _visible_pdf_text(page: Any) -> str:
+    """Text of a PDF page without tiny, transparent or white-on-white parts."""
+    text = page.get_text()
+    if not text.strip():
+        return text
+    import fitz
+
+    lines = [
+        line["spans"]
+        for block in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]
+        for line in block.get("lines", [])
+    ]
+    spans = [span for line in lines for span in line if span["text"].strip()]
+    hidden = {
+        id(span)
+        for span in spans
+        if span["size"] <= _DOT_SIZE_PT or span.get("alpha", 255) == 0
+    }
+    white = [span for span in spans if _is_white(span["color"])]
+    if white:
+        colored = _colored_areas(page)
+        for span in white:
+            left, top, right, bottom = span["bbox"]
+            x, y = (left + right) / 2, (top + bottom) / 2
+            if not any(a <= x <= c and b <= y <= d for a, b, c, d in colored):
+                hidden.add(id(span))
+    if not hidden:
+        return text
+    return "\n".join(
+        "".join(span["text"] for span in line if id(span) not in hidden)
+        for line in lines
+    )
+
+
+def _is_white(color: int) -> bool:
+    return all((color >> shift) & 255 >= 250 for shift in (0, 8, 16))
+
+
+def _colored_areas(page: Any) -> List[Tuple[float, float, float, float]]:
+    """Where white letters can be read: pictures and filled shapes."""
+    areas = [tuple(image["bbox"]) for image in page.get_image_info()]
+    for drawing in page.get_drawings():
+        fill = drawing.get("fill")
+        if fill and min(fill) < 0.98:
+            areas.append(tuple(drawing["rect"]))
+    return areas
 
 
 def _table_rows(table: object) -> List[str]:

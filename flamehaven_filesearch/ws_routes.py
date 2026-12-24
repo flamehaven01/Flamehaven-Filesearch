@@ -16,11 +16,22 @@ Protocol (server -> client, streamed):
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field, ValidationError
 
-from .auth import get_key_manager
+from .auth import APIKeyInfo, get_key_manager
+from .exceptions import FileSearchException
+from .security import (
+    client_address,
+    enforce_limits,
+    has_permission,
+    record_key,
+    refuse_guessing,
+    require_store,
+)
+from .validators import validate_search_request
 
 if TYPE_CHECKING:
     from .core import FlamehavenFileSearch
@@ -39,13 +50,33 @@ def set_searcher(searcher: "FlamehavenFileSearch") -> None:
     _searcher = searcher
 
 
-def _validate_token(token: str) -> bool:
-    """Return True if token belongs to a valid, active API key."""
-    if not token:
-        return False
-    key_manager = get_key_manager()
-    info = key_manager.validate_key(token)
-    return info is not None
+class _Question(BaseModel):
+    """What a client may ask for; the limits are those of POST /api/search."""
+
+    query: str = ""
+    store: str = "default"
+    model: Optional[str] = None
+    max_tokens: Optional[int] = Field(None, ge=0, le=8192)
+    temperature: Optional[float] = Field(None, ge=0.0, le=2.0)
+
+
+def _reason(error: Exception) -> str:
+    if isinstance(error, HTTPException):
+        return str(error.detail)
+    if isinstance(error, ValidationError):
+        first = error.errors()[0]
+        return f"{first['loc'][0]}: {first['msg']}"
+    return str(error)
+
+
+def _validate_token(token: Any, address: str) -> Optional[APIKeyInfo]:
+    """Return the key the token belongs to, None if it may not search."""
+    if not token or not isinstance(token, str):
+        return None
+    refuse_guessing(address, token)
+    info = get_key_manager().validate_key(token)
+    record_key(address, token, right=info is not None)
+    return info if info is not None and has_permission(info, "search") else None
 
 
 @router.websocket("/ws/search")
@@ -69,11 +100,25 @@ async def ws_search(websocket: WebSocket):
             await websocket.close(code=1008)
             return
 
-        token = init.get("token", "")
-        if not _validate_token(token):
+        if not isinstance(init, dict):
+            init = {}
+        try:
+            api_key = _validate_token(init.get("token"), client_address(websocket))
+        except HTTPException as exc:
+            await websocket.send_json({"type": "auth_error", "message": exc.detail})
+            await websocket.close(code=1008)
+            return
+        if api_key is None:
             await websocket.send_json(
                 {"type": "auth_error", "message": "Invalid or missing token"}
             )
+            await websocket.close(code=1008)
+            return
+
+        try:
+            enforce_limits(api_key)
+        except HTTPException as exc:
+            await websocket.send_json({"type": "error", "message": exc.detail})
             await websocket.close(code=1008)
             return
 
@@ -84,16 +129,15 @@ async def ws_search(websocket: WebSocket):
             await websocket.close(code=1011)
             return
 
-        query: str = init.get("query", "").strip()
-        if not query:
-            await websocket.send_json({"type": "error", "message": "query is required"})
+        try:
+            asked = _Question(**init)
+            query, _ = validate_search_request(asked.query)
+            require_store(api_key, asked.store)
+        except (FileSearchException, ValidationError, HTTPException) as exc:
+            await websocket.send_json({"type": "error", "message": _reason(exc)})
             await websocket.close(code=1003)
             return
-
-        store: str = init.get("store", "default")
-        model: Optional[str] = init.get("model") or None
-        max_tokens: Optional[int] = init.get("max_tokens") or None
-        temperature: Optional[float] = init.get("temperature")
+        store = asked.store
 
         # --- Stream via thread executor ---
         queue: asyncio.Queue = asyncio.Queue()
@@ -104,16 +148,20 @@ async def ws_search(websocket: WebSocket):
                 for chunk_text in _searcher.search_stream(
                     query=query,
                     store_name=store,
-                    model=model,
-                    max_tokens=max_tokens,
-                    temperature=temperature,
+                    model=asked.model or None,
+                    max_tokens=asked.max_tokens or None,
+                    temperature=asked.temperature,
                 ):
                     asyncio.run_coroutine_threadsafe(
                         queue.put(("chunk", chunk_text)), loop
                     )
                 asyncio.run_coroutine_threadsafe(queue.put(("done", None)), loop)
-            except Exception as exc:
+            except ValueError as exc:  # such as an unknown store
                 asyncio.run_coroutine_threadsafe(queue.put(("error", str(exc))), loop)
+            except Exception as exc:
+                logger.error("[WS] Search failed: %s", exc)
+                message = "Search failed (the server log has the reason)"
+                asyncio.run_coroutine_threadsafe(queue.put(("error", message)), loop)
 
         loop.run_in_executor(None, _run_stream)
 

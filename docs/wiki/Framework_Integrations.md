@@ -1,4 +1,4 @@
-# Framework Integrations (v1.5.0)
+# Framework Integrations
 
 `flamehaven_filesearch.integrations` provides plug-and-play document loaders
 and readers for popular AI agent frameworks. All adapters use FLAMEHAVEN's
@@ -111,6 +111,8 @@ pipeline.add_component("writer", DocumentWriter(document_store=store))
 pipeline.connect("converter.documents", "writer.documents")
 pipeline.run({"converter": {"sources": ["report.pdf"]}})
 ```
+
+Saving the pipeline with `dumps()` and loading it again is not supported.
 
 ---
 

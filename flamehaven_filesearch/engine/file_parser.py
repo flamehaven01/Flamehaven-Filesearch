@@ -27,6 +27,7 @@ import logging
 from pathlib import Path
 from typing import Set
 
+from ..guard import clean_text
 from .format_backends import BackendRegistry, PlainTextBackend
 
 logger = logging.getLogger(__name__)
@@ -79,7 +80,15 @@ def _dispatch(file_path: str) -> str:
     backend_cls = _registry.get(ext)
     backend = backend_cls() if backend_cls is not None else PlainTextBackend()
     try:
-        return backend.extract(file_path)
+        text = backend.extract(file_path)
+        cleaned = clean_text(text)
+        if len(cleaned) < len(text):
+            logger.warning(
+                "[FileParser] left out %d invisible characters of %s",
+                len(text) - len(cleaned),
+                file_path,
+            )
+        return cleaned
     except Exception as exc:
         logger.warning(
             "[FileParser] %s failed for %s: %s", type(backend).__name__, file_path, exc

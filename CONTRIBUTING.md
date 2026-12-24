@@ -36,7 +36,7 @@ Found a bug? Please report it on [GitHub Issues](https://github.com/flamehaven01
 Want to suggest a new feature?
 
 **Before submitting:**
-- Check [Roadmap](README.md#-roadmap) for planned features
+- Check [Roadmap](ROADMAP.md) for planned features
 - Search [Discussions](https://github.com/flamehaven01/Flamehaven-Filesearch/discussions) for similar requests
 
 ### 3. Code Contributions
@@ -65,15 +65,14 @@ Perfect for newcomers - look for issues labeled:
 
 3. **Set Up Development Environment**
    ```bash
-   pip install -e ".[dev]"
+   pip install -e ".[dev,api]"
    ```
 
 4. **Implement & Test**
    ```bash
    pytest tests/ -v
-   black flamehaven_filesearch/
-   isort flamehaven_filesearch/
-   flake8 flamehaven_filesearch/
+   black flamehaven_filesearch/ tests/ examples/
+   ruff check flamehaven_filesearch/ tests/ examples/
    ```
 
 5. **Commit Changes**
@@ -132,9 +131,8 @@ class TestMyFeature:
 ```
 
 **Requirements:**
-- Minimum 90% code coverage
 - All existing tests must pass
-- New features should aim for 100% coverage
+- A new feature or a fix comes with a test that fails without it
 
 ---
 
@@ -152,7 +150,6 @@ Your PR will be evaluated on:
 ### Testing
 - Tests for new features included
 - All existing tests pass
-- 90%+ code coverage
 - Edge cases tested
 
 ### Documentation
@@ -182,7 +179,7 @@ python -m venv venv
 source venv/bin/activate  # Windows: venv\Scripts\activate
 
 # Install dev dependencies
-pip install -e ".[dev]"
+pip install -e ".[dev,api]"
 
 # Verify with tests
 pytest tests/ -v

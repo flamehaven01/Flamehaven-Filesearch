@@ -49,7 +49,6 @@ def inject_chunks(
             continue
 
         frag = f"c{idx:04d}"
-        atom_glyph = f"{file_abs_path}#{frag}"
         atom_uri = f"{stable_uri}#{frag}"
         atom_title = f"{base_title}#{frag}"
 
@@ -73,7 +72,7 @@ def inject_chunks(
                 meta["context"] = chunk_info["context"]
             meta.update(chunk_info.get("metadata", {}))
             chronos_grid.inject_essence(
-                glyph=atom_glyph,
+                glyph=atom_uri,
                 essence=meta,
                 vector_essence=vec,
             )
@@ -133,9 +132,10 @@ def chunk_and_inject(
 
     Args:
         content:           Full file text.
-        file_abs_path:     Absolute path of the source file (used as glyph base).
+        file_abs_path:     Path of the source file (metadata only).
         store_name:        Store name (for metadata tagging).
-        stable_uri:        File-level stable URI (fragment appended per chunk).
+        stable_uri:        File-level stable URI; with the chunk fragment appended
+                           it is the key in chronos_grid and atom_store.
         chronos_grid:      ChronosGrid instance for vector injection.
         embedding_generator: EmbeddingGenerator for chunk vectors.
         atom_store:        Dict[atom_uri -> doc] — caller-managed, mutated in-place.

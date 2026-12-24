@@ -8,7 +8,7 @@ import math
 from collections import OrderedDict
 from dataclasses import dataclass
 from operator import mul
-from typing import Any, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +94,7 @@ class ChronosGrid:
         # Vector Essence Storage (for semantic search)
         self._vector_essences: List[Any] = []
         self._essence_glyphs: List[Any] = []
+        self._vector_index: Dict[Any, int] = {}  # glyph -> position in the above
 
         # Optional HNSW index for vector search
         self._hnsw_index = None
@@ -218,15 +219,14 @@ class ChronosGrid:
         norms = np.linalg.norm(restored, axis=-1, keepdims=True)
         return restored / np.where(norms == 0, 1.0, norms)
 
-    def _upsert_vector(
-        self, glyph: Any, vector_essence: Any, append: bool = False
-    ) -> None:
+    def _upsert_vector(self, glyph: Any, vector_essence: Any) -> None:
         """Insert or update a quantized vector in the in-memory index."""
         quantized = self._quantize_vector(vector_essence)
-        try:
-            v_idx = self._essence_glyphs.index(glyph)
+        v_idx = self._vector_index.get(glyph)
+        if v_idx is not None:
             self._vector_essences[v_idx] = quantized
-        except ValueError:
+        else:
+            self._vector_index[glyph] = len(self._essence_glyphs)
             self._vector_essences.append(quantized)
             self._essence_glyphs.append(glyph)
         self._maybe_update_hnsw(glyph, vector_essence)
@@ -243,6 +243,7 @@ class ChronosGrid:
             vector_essence: Optional vector embedding for semantic search
         """
         self._etch_echo_screen(glyph)
+        self._spark_buffer.pop(glyph, None)  # may hold the previous essence
         shard_idx = self._map_shard_index(glyph)
         time_shard = self._time_shards[shard_idx]
 
@@ -268,7 +269,7 @@ class ChronosGrid:
 
         # Attach vector essence (Phase 3.5: Quantize)
         if vector_essence is not None:
-            self._upsert_vector(glyph, vector_essence, append=True)
+            self._upsert_vector(glyph, vector_essence)
 
         # Update TimeShard boundaries
         if (
@@ -281,6 +282,31 @@ class ChronosGrid:
             or glyph > self._shard_max_glyph[shard_idx]
         ):
             self._shard_max_glyph[shard_idx] = glyph
+
+    def remove_essence(self, glyph: Any) -> None:
+        """Remove a glyph with its essence and vector; no effect if unknown."""
+        time_shard = self._time_shards[self._map_shard_index(glyph)]
+        for i, (k, _v) in enumerate(time_shard):
+            if k == glyph:
+                del time_shard[i]
+                self.total_lore_essences -= 1
+                break
+        self._spark_buffer.pop(glyph, None)
+
+        v_idx = self._vector_index.pop(glyph, None)
+        if v_idx is not None:
+            # The last vector takes the free place
+            last_glyph = self._essence_glyphs.pop()
+            last_vector = self._vector_essences.pop()
+            if last_glyph != glyph:
+                self._essence_glyphs[v_idx] = last_glyph
+                self._vector_essences[v_idx] = last_vector
+                self._vector_index[last_glyph] = v_idx
+
+        label = self._hnsw_labels.pop(glyph, None)
+        if label is not None:
+            del self._hnsw_reverse_labels[label]
+            self._hnsw_index.mark_deleted(label)
 
     def seek_resonance(self, glyph: Any) -> Optional[Any]:
         """
@@ -324,48 +350,74 @@ class ChronosGrid:
         return None
 
     def _hnsw_vector_resonance(
-        self, query_vector_essence: Any, top_k: int
+        self, query_vector_essence: Any, top_k: int, accept: Optional[Callable] = None
     ) -> List[Tuple[Any, float]]:
         """HNSW index path: ANN lookup via hnswlib."""
+        if len(query_vector_essence) != self.config.vector_essence_dimension:
+            return []
+        # hnswlib raises if it holds fewer vectors than asked for
+        available = len(self._hnsw_labels)
+        k = min(top_k if accept is None else top_k * 10, available)
+        if k == 0:
+            return []
         query_vec = self._prepare_vector_for_index(query_vector_essence)
-        labels, distances = self._hnsw_index.knn_query(query_vec, k=top_k)
+        labels, distances = self._hnsw_index.knn_query(query_vec, k=k)
         results = []
         for label, dist in zip(labels[0], distances[0]):
             glyph = self._hnsw_reverse_labels.get(int(label))
-            if glyph is None:
+            if glyph is None or (accept is not None and not accept(glyph)):
                 continue
             essence = self.seek_resonance(glyph)
             if essence is not None:
                 results.append((essence, 1.0 - float(dist)))
-        return results
+        if len(results) < top_k and k < available:
+            # Too few of the nearest vectors were accepted: look at all of them
+            return self._brute_vector_resonance(query_vector_essence, top_k, accept)
+        return results[:top_k]
+
+    def _comparable(self, length: int, accept: Optional[Callable]) -> List[int]:
+        """
+        Positions of the accepted vectors that have the query's length. Ollama
+        vectors and its DSP fallback can differ in length.
+        """
+        return [
+            i
+            for i, (glyph, vector) in enumerate(
+                zip(self._essence_glyphs, self._vector_essences)
+            )
+            if len(vector) == length and (accept is None or accept(glyph))
+        ]
 
     def _brute_vector_resonance(
-        self, query_vector_essence: Any, top_k: int
+        self, query_vector_essence: Any, top_k: int, accept: Optional[Callable] = None
     ) -> List[Tuple[Any, float]]:
-        """Brute-force cosine similarity over all stored vectors."""
+        """Brute-force cosine similarity over stored vectors of the same length."""
         query = self._dequantize_vector(query_vector_essence)
-        matrix = self._dequantize_vector(np.stack(self._vector_essences))
+        positions = self._comparable(len(query), accept)
+        if not positions:
+            return []
+        matrix = self._dequantize_vector(
+            np.stack([self._vector_essences[i] for i in positions])
+        )
         resonance_scores = np.dot(matrix, query)
         top_indices = np.argsort(resonance_scores)[::-1][:top_k]
 
         results = []
         for idx in top_indices:
-            essence = self.seek_resonance(self._essence_glyphs[idx])
+            essence = self.seek_resonance(self._essence_glyphs[positions[idx]])
             if essence is not None:
                 results.append((essence, float(resonance_scores[idx])))
         return results
 
     def _pure_vector_resonance(
-        self, query_vector_essence: Any, top_k: int
+        self, query_vector_essence: Any, top_k: int, accept: Optional[Callable] = None
     ) -> List[Tuple[Any, float]]:
         """Brute-force cosine similarity without NumPy."""
         query = list(query_vector_essence)
         query_norm = math.sqrt(sum(map(mul, query, query)))
         scored = []
-        for idx, vector in enumerate(self._vector_essences):
-            # Ollama vectors and its DSP fallback can differ in length
-            if len(vector) != len(query):
-                continue
+        for idx in self._comparable(len(query), accept):
+            vector = self._vector_essences[idx]
             norm = query_norm * math.sqrt(sum(map(mul, vector, vector)))
             score = sum(map(mul, query, vector)) / norm if norm > 0 else 0.0
             scored.append((score, idx))
@@ -383,6 +435,7 @@ class ChronosGrid:
         query_vector_essence: Any,
         top_k_resonances: int = 3,
         top_k: Optional[int] = None,
+        accept: Optional[Callable[[Any], bool]] = None,
     ) -> List[Tuple[Any, float]]:
         """
         Seek vector resonance for semantic search.
@@ -391,6 +444,7 @@ class ChronosGrid:
             query_vector_essence: Query embedding vector
             top_k_resonances: Number of results to return
             top_k: Optional alias for top_k_resonances to support legacy callers
+            accept: Optional test on a glyph; others are left out of the search
 
         Returns:
             List of (essence, similarity_score) tuples
@@ -401,10 +455,12 @@ class ChronosGrid:
             top_k_resonances = top_k
         self.stats.vector_essence_seeks += 1
         if not NUMPY_AVAILABLE:
-            return self._pure_vector_resonance(query_vector_essence, top_k_resonances)
-        if self._hnsw_enabled() and self._hnsw_index is not None:
-            return self._hnsw_vector_resonance(query_vector_essence, top_k_resonances)
-        return self._brute_vector_resonance(query_vector_essence, top_k_resonances)
+            search = self._pure_vector_resonance
+        elif self._hnsw_enabled() and self._hnsw_index is not None:
+            search = self._hnsw_vector_resonance
+        else:
+            search = self._brute_vector_resonance
+        return search(query_vector_essence, top_k_resonances, accept)
 
     def _maybe_update_hnsw(self, glyph: Any, vector_essence: Any) -> None:
         if not self._hnsw_enabled():
@@ -454,6 +510,7 @@ class ChronosGrid:
         self._shard_max_glyph = [None] * self._time_shards_count
         self._vector_essences = []
         self._essence_glyphs = []
+        self._vector_index = {}
         self._hnsw_index = None
         self._hnsw_labels = {}
         self._hnsw_reverse_labels = {}

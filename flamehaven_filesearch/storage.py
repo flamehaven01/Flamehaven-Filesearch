@@ -5,8 +5,10 @@ Metadata storage backends for local fallback mode.
 import json
 import logging
 import re
+import threading
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional
+from contextlib import contextmanager
+from typing import Any, Dict, List, Optional, Tuple
 
 from .config import Config
 
@@ -51,6 +53,12 @@ class MemoryMetadataStore(MetadataStore):
 
 
 class PostgresMetadataStore(MetadataStore):
+    """The documents of all stores, with their chunks.
+
+    A row gets a new id at each change, so that every server can tell which
+    documents it has to load again.
+    """
+
     def __init__(self, dsn: str, schema: str = "public"):
         try:
             import psycopg
@@ -60,6 +68,8 @@ class PostgresMetadataStore(MetadataStore):
         self._psycopg = psycopg
         self._dsn = dsn
         self._schema = self._validate_schema(schema)
+        self._lock = threading.RLock()
+        self._conn: Any = None
         self._ensure_schema()
 
     @staticmethod
@@ -70,8 +80,23 @@ class PostgresMetadataStore(MetadataStore):
             raise ValueError("Invalid PostgreSQL schema name")
         return schema
 
+    @contextmanager
+    def _connect(self):
+        """One transaction on the one connection, opened again if it was lost."""
+        with self._lock:
+            try:
+                if self._conn is not None:
+                    self._conn.execute("SELECT 1")
+            except self._psycopg.OperationalError:
+                self._conn = None
+            if self._conn is None:
+                self._conn = self._psycopg.connect(self._dsn, autocommit=True)
+            with self._conn.transaction():
+                yield self._conn
+
     def _ensure_schema(self) -> None:
-        with self._psycopg.connect(self._dsn) as conn:
+        docs = f"{self._schema}.flamehaven_docs"
+        with self._connect() as conn:
             conn.execute(f"CREATE SCHEMA IF NOT EXISTS {self._schema}")
             conn.execute(
                 f"""
@@ -83,13 +108,14 @@ class PostgresMetadataStore(MetadataStore):
             )
             conn.execute(
                 f"""
-                CREATE TABLE IF NOT EXISTS {self._schema}.flamehaven_docs (
+                CREATE TABLE IF NOT EXISTS {docs} (
                     id SERIAL PRIMARY KEY,
                     store_name TEXT NOT NULL REFERENCES {self._schema}.flamehaven_stores(name) ON DELETE CASCADE,
                     title TEXT,
                     uri TEXT,
                     content TEXT,
                     metadata JSONB,
+                    atoms JSON,
                     created_at TIMESTAMP DEFAULT NOW()
                 )
                 """
@@ -97,12 +123,33 @@ class PostgresMetadataStore(MetadataStore):
             conn.execute(
                 f"""
                 CREATE INDEX IF NOT EXISTS flamehaven_docs_store_idx
-                ON {self._schema}.flamehaven_docs(store_name)
+                ON {docs}(store_name)
                 """
             )
+            # Up to 1.6.5 there were no chunks, and an update added a second row
+            conn.execute(f"ALTER TABLE {docs} ADD COLUMN IF NOT EXISTS atoms JSON")
+            index = "flamehaven_docs_uri_idx"
+            found = conn.execute(
+                "SELECT to_regclass(%s)", (f"{self._schema}.{index}",)
+            ).fetchone()
+            if not found[0]:
+                conn.execute(
+                    f"""
+                    DELETE FROM {docs} old USING {docs} new
+                    WHERE old.store_name = new.store_name
+                    AND old.uri = new.uri AND old.id < new.id
+                    """
+                )
+                # md5: an index entry has a size limit, a path has none
+                conn.execute(
+                    f"""
+                    CREATE UNIQUE INDEX IF NOT EXISTS {index}
+                    ON {docs}(store_name, md5(uri))
+                    """
+                )
 
     def ensure_store(self, name: str) -> None:
-        with self._psycopg.connect(self._dsn) as conn:
+        with self._connect() as conn:
             conn.execute(
                 f"""
                 INSERT INTO {self._schema}.flamehaven_stores(name)
@@ -112,54 +159,98 @@ class PostgresMetadataStore(MetadataStore):
                 (name,),
             )
 
-    def add_doc(self, store_name: str, doc: Dict[str, Any]) -> None:
-        metadata = doc.get("metadata")
-        with self._psycopg.connect(self._dsn) as conn:
-            conn.execute(
+    def add_doc(
+        self,
+        store_name: str,
+        doc: Dict[str, Any],
+        atoms: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """Insert or replace a document; returns the id of its row."""
+        with self._connect() as conn:
+            row = conn.execute(
                 f"""
-                INSERT INTO {self._schema}.flamehaven_docs
-                (store_name, title, uri, content, metadata)
-                VALUES (%s, %s, %s, %s, %s)
+                INSERT INTO {self._schema}.flamehaven_docs AS docs
+                (store_name, title, uri, content, metadata, atoms)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                ON CONFLICT (store_name, md5(uri)) DO UPDATE SET
+                    id = EXCLUDED.id, title = EXCLUDED.title,
+                    content = EXCLUDED.content, metadata = EXCLUDED.metadata,
+                    atoms = EXCLUDED.atoms, created_at = EXCLUDED.created_at
+                RETURNING id
                 """,
                 (
                     store_name,
                     doc.get("title"),
                     doc.get("uri"),
-                    doc.get("content"),
-                    json.dumps(metadata) if metadata is not None else None,
+                    # PostgreSQL has no text with NUL characters
+                    (doc.get("content") or "").replace(chr(0), ""),
+                    json.dumps(doc.get("metadata") or {}),
+                    json.dumps(atoms or {}),
                 ),
-            )
+            ).fetchone()
+        return row[0]
 
-    def get_docs(self, store_name: str) -> List[Dict[str, Any]]:
-        with self._psycopg.connect(self._dsn) as conn:
+    def get_docs(
+        self, store_name: str, ids: Optional[List[int]] = None
+    ) -> List[Dict[str, Any]]:
+        """Documents with their chunks ("atoms"); ids: only these rows."""
+        with self._connect() as conn:
             rows = conn.execute(
                 f"""
-                SELECT title, uri, content, metadata
+                SELECT id, title, uri, content, metadata, atoms
                 FROM {self._schema}.flamehaven_docs
-                WHERE store_name = %s
+                WHERE store_name = %s AND (%s::int[] IS NULL OR id = ANY(%s::int[]))
                 ORDER BY id ASC
                 """,
-                (store_name,),
+                (store_name, ids, ids),
             ).fetchall()
         return [
             {
-                "title": row[0],
-                "uri": row[1],
-                "content": row[2] or "",
-                "metadata": row[3] or {},
+                "id": row[0],
+                "title": row[1],
+                "uri": row[2],
+                "content": row[3] or "",
+                "metadata": row[4] or {},
+                "atoms": row[5] or {},
             }
             for row in rows
         ]
 
+    def revision(self, store_name: str) -> Optional[Tuple]:
+        """Differs after each change of the store. None: there is no such store."""
+        with self._connect() as conn:
+            row = conn.execute(
+                f"""
+                SELECT COUNT(DISTINCT stores.name), COUNT(id), MAX(id), SUM(id)
+                FROM {self._schema}.flamehaven_stores stores
+                LEFT JOIN {self._schema}.flamehaven_docs ON store_name = name
+                WHERE name = %s
+                """,
+                (store_name,),
+            ).fetchone()
+        return row[1:] if row[0] else None
+
+    def doc_ids(self, store_name: str) -> Dict[str, int]:
+        """uri -> row id"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"""
+                SELECT uri, id FROM {self._schema}.flamehaven_docs
+                WHERE store_name = %s
+                """,
+                (store_name,),
+            ).fetchall()
+        return dict(rows)
+
     def list_store_names(self) -> List[str]:
-        with self._psycopg.connect(self._dsn) as conn:
+        with self._connect() as conn:
             rows = conn.execute(
                 f"SELECT name FROM {self._schema}.flamehaven_stores ORDER BY name"
             ).fetchall()
         return [row[0] for row in rows]
 
     def delete_store(self, name: str) -> None:
-        with self._psycopg.connect(self._dsn) as conn:
+        with self._connect() as conn:
             conn.execute(
                 f"DELETE FROM {self._schema}.flamehaven_stores WHERE name = %s",
                 (name,),

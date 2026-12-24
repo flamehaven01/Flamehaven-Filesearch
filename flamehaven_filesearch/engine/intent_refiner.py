@@ -38,13 +38,8 @@ class IntentRefiner:
         "documnet": "document",
         "flie": "file",
         "serach": "search",
-        "config": "config",
         "configurtion": "configuration",
         "importent": "important",
-        "pdf": "pdf",
-        "docx": "docx",
-        "xlsx": "xlsx",
-        "json": "json",
     }
 
     # Common file extensions
@@ -75,6 +70,8 @@ class IntentRefiner:
         "csv",
     }
 
+    _FILTER = re.compile(r"\b(?:size|after|before|type):\s*\S+", re.IGNORECASE)
+
     def __init__(self, expander=None):
         # Optional QueryExpander (non-neural DSP recall lever). None => no-op.
         self.expander = expander
@@ -102,8 +99,9 @@ class IntentRefiner:
         # Detect language for multilingual keyword extraction
         lang = detect_language(query)
 
-        # Normalize query
-        normalized = query.lower().strip()
+        # Filters such as "type:pdf" are reported, they are not words to search for
+        metadata_filters = self._extract_filters(query)
+        normalized = self._FILTER.sub(" ", query.lower()).strip()
 
         # Extract file extensions
         file_extensions = self._extract_extensions(normalized)
@@ -127,9 +125,6 @@ class IntentRefiner:
         if is_corrected:
             self.stats["corrected_queries"] += 1
 
-        # Extract metadata filters
-        metadata_filters = self._extract_filters(normalized)
-
         # Optional query expansion (non-neural DSP recall lever).
         # Appending synonyms that occur in target docs injects overlapping
         # hash features (DSP) and matching BM25 terms — bridges zero-overlap
@@ -141,9 +136,7 @@ class IntentRefiner:
                 self.stats["expanded_queries"] += 1
 
         # Build refined query
-        refined = " ".join(corrected_keywords)
-        if file_extensions:
-            refined += " " + " ".join([f"type:{ext}" for ext in file_extensions])
+        refined = " ".join(corrected_keywords) or normalized or query
 
         return SearchIntent(
             original_query=query,
@@ -172,7 +165,7 @@ class IntentRefiner:
             if word in self.KNOWN_EXTENSIONS:
                 extensions.append(word)
 
-        return list(set(extensions))
+        return sorted(set(extensions))
 
     def _extract_keywords(self, query: str, lang: str = None) -> List[str]:
         """Extract meaningful keywords from query using language-aware stopwords."""
@@ -184,14 +177,14 @@ class IntentRefiner:
         keywords = []
 
         for word in words:
-            cleaned = re.sub(r"[^\w\-]", "", word)
+            # Only around the word: "v2.5.7" and "config.yaml" are one word
+            cleaned = re.sub(r"^\W+|\W+$", "", word).lower()
             if (
                 cleaned
-                and cleaned.lower() not in stop_words
-                and "." not in cleaned
-                and len(cleaned) > 1
+                and cleaned not in stop_words
+                and not re.fullmatch("[a-z]", cleaned)
             ):
-                keywords.append(cleaned.lower())
+                keywords.append(cleaned)
 
         self.stats["keywords_extracted"] += len(keywords)
         return keywords
@@ -249,25 +242,25 @@ class IntentRefiner:
         filters = {}
 
         # Size filters (e.g., "size:>1MB", "size:<100KB")
-        size_match = re.search(r"size:\s*([<>=]+)\s*(\d+)\s*(KB|MB|GB)?", query)
+        size_match = re.search(r"size:\s*([<>=]+)\s*(\d+)\s*(KB|MB|GB)?", query, re.I)
         if size_match:
             filters["size"] = {
                 "operator": size_match.group(1),
                 "value": int(size_match.group(2)),
-                "unit": size_match.group(3) or "B",
+                "unit": (size_match.group(3) or "B").upper(),
             }
 
         # Date filters (e.g., "after:2023-01", "before:2024-01")
-        after_match = re.search(r"after:\s*(\d{4}-\d{2}(?:-\d{2})?)", query)
+        after_match = re.search(r"after:\s*(\d{4}-\d{2}(?:-\d{2})?)", query, re.I)
         if after_match:
             filters["after"] = after_match.group(1)
 
-        before_match = re.search(r"before:\s*(\d{4}-\d{2}(?:-\d{2})?)", query)
+        before_match = re.search(r"before:\s*(\d{4}-\d{2}(?:-\d{2})?)", query, re.I)
         if before_match:
             filters["before"] = before_match.group(1)
 
         # Type filters (e.g., "type:pdf", "type:python")
-        type_match = re.search(r"type:\s*(\w+)", query)
+        type_match = re.search(r"type:\s*(\w+)", query, re.I)
         if type_match:
             filters["type"] = type_match.group(1).lower()
 
@@ -283,4 +276,5 @@ class IntentRefiner:
             "total_queries": 0,
             "corrected_queries": 0,
             "keywords_extracted": 0,
+            "expanded_queries": 0,
         }

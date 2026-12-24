@@ -186,8 +186,15 @@ class FlamehavenHaystackConverter:
     def __init__(self, chunk: bool = False, max_tokens: int = 512) -> None:
         self.chunk = chunk
         self.max_tokens = max_tokens
+        try:
+            from haystack import Document, component
+        except ImportError:
+            return  # run() says what to install
+        # What "@component" would do, without importing Haystack for everyone
+        component.set_input_types(self, sources=List[str])
+        component.set_output_types(self, documents=List[Document])
 
-    def run(self, sources: List[str]) -> Dict[str, List[Any]]:
+    def run(self, sources: List[str], **_: Any) -> Dict[str, List[Any]]:
         """Convert files to Haystack Document objects."""
         try:
             from haystack import Document as HSDocument

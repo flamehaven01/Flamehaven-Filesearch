@@ -24,7 +24,7 @@ jobs:
         fetch-depth: 0  # Full history for comprehensive scan
 
     - name: Run Gitleaks
-      uses: gitleaks/gitleaks-action@v2
+      uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7  # v2
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
@@ -48,7 +48,7 @@ jobs:
         fetch-depth: 0
 
     - name: Run TruffleHog (filesystem scan)
-      uses: trufflesecurity/trufflehog@main
+      uses: trufflesecurity/trufflehog@3dc82c45120c916f3c5bbc5d56f4a75bbb70cb47  # v3.101.0
       with:
         path: ./
         # Only scan verified secrets to reduce false positives
@@ -166,7 +166,7 @@ jobs:
 
     - name: Install Bandit
       run: |
-        pip install bandit[toml]>=1.7.0
+        pip install "bandit[toml]>=1.7.0"
 
     - name: Run Bandit security scan
       run: |
@@ -209,7 +209,7 @@ jobs:
 
     - name: Install dependencies
       run: |
-        pip install safety>=3.0.0
+        pip install "safety>=3.0.0"
         pip install -r requirements.txt
 
     - name: Run Safety scan
@@ -250,7 +250,7 @@ jobs:
 
     - name: Run Trivy vulnerability scanner
       if: steps.build.outcome == 'success'
-      uses: aquasecurity/trivy-action@master
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
       with:
         image-ref: 'flamehaven-filesearch:test'
         format: 'sarif'

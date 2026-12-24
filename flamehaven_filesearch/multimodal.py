@@ -135,7 +135,7 @@ class MultimodalProcessor:
                 f"Image size {size_mb:.2f}MB exceeds limit of {self.max_size_mb}MB"
             )
             logger.warning(error_msg)
-            raise FileSizeExceededError(error_msg)
+            raise FileSizeExceededError(len(image_bytes), self.max_size_mb)
 
         try:
             # Apply timeout for vision processing

@@ -4,6 +4,7 @@ Target: cover the 132 uncovered statements.
 """
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from flamehaven_filesearch.usage_tracker import (
     UsageRecord,
     UsageStats,
     UsageTracker,
+    get_usage_tracker,
 )
 
 
@@ -123,6 +125,21 @@ class TestUsageTrackerInit:
         db_path = str(tmp_path / "usage.db")
         UsageTracker(db_path=db_path)
         assert Path(db_path).exists()
+
+    def test_older_database_keeps_its_counts(self, tracker):
+        tracker.record_usage(_make_record(req_tokens=100))
+        tracker.record_usage(_make_record(req_tokens=100))
+        before = tracker.check_quota_exceeded("key1")
+        with sqlite3.connect(tracker.db_path) as conn:
+            conn.execute("DROP TABLE usage_daily")
+        after = UsageTracker(db_path=tracker.db_path).check_quota_exceeded("key1")
+        assert after == before
+        assert after["daily"]["requests"]["current"] == 2
+
+    def test_first_requests_together_share_one_tracker(self):
+        with ThreadPoolExecutor(16) as pool:
+            trackers = list(pool.map(lambda _: get_usage_tracker(), range(64)))
+        assert len({id(t) for t in trackers}) == 1
 
     def test_tables_created(self, tmp_path):
         db_path = str(tmp_path / "usage2.db")

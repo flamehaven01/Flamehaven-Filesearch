@@ -79,8 +79,9 @@ class TestBM25:
         bm25 = BM25()
         bm25.fit(["common word here", "common word there", "unique rarest term"])
         # "common" appears in 2 docs → lower IDF than "unique"
-        idf_common = bm25.idf.get("common", 0)
-        idf_unique = bm25.idf.get("unique", 0)
+        idf_common, idf_unique = (
+            bm25.idf[term] for term in BM25._tokenize("common unique")
+        )
         assert idf_unique > idf_common
 
 

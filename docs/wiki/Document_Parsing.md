@@ -1,4 +1,4 @@
-# Document Parsing (v1.5.2)
+# Document Parsing
 
 FLAMEHAVEN FileSearch extracts plain UTF-8 text from 34 file extensions using
 a layered stack of internal and optional parsers. No external document-AI
@@ -92,6 +92,24 @@ Falls back to comma on detection failure. Returns tab-separated rows.
 
 ---
 
+## Hidden Text
+
+Text that a reader of the file cannot see is not indexed, because it can carry
+instructions for a language model:
+
+| Format | Left out |
+|---|---|
+| all | Invisible and direction-changing characters. Joiners stay in emoji and in scripts that need them |
+| HTML | Elements with `hidden`, or a style that hides them, makes them transparent, tiny, or moves them off the page |
+| Markdown | `<!-- comments -->`, except in code |
+| Word | Hidden text, letters of 1 pt, white letters without a colored background |
+| PDF (pymupdf) | Transparent text, letters of 1 pt, white letters that are not on a picture or a colored area. The text layer of scans stays |
+
+Not recognized: styles from a style sheet, hidden sheets in Excel, text beside a slide, and
+anything hidden in a PDF when only `pypdf` is installed.
+
+---
+
 ## RAG Chunking — `chunk_text()`
 
 For RAG pipelines, split extracted text into structured chunks:
@@ -129,21 +147,10 @@ Token estimation: `words × 0.75` (conservative for sub-word tokenizers).
 
 ---
 
-## Content-Based Vector Embeddings
+## Vectors
 
-Since v1.5.0, the upload pipeline embeds file **content** rather than metadata:
-
-```python
-# Before v1.5.0 (broken for local mode)
-embed_text = f"{filename} {filetype}"   # meaningless for semantic search
-
-# v1.5.0+
-content = extract_text(file_path)
-embed_text = content[:2000] if content else f"{filename} {filetype}"
-vector = embedding_generator.generate(embed_text)
-```
-
-This fixes semantic search quality for all non-Gemini-API code paths.
+The vector of a document is made from the first 2,000 characters of its text, or from its
+name if there is no text. Each part of a longer document has its own vector.
 
 ---
 

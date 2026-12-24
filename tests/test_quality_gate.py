@@ -1,69 +1,66 @@
 """
 Tests for engine/quality_gate.py
-Covers: compute_search_confidence, SearchQualityGate, SearchMetaLearner.
+Covers: word_coverage, SearchQualityGate, SearchMetaLearner.
 """
 
 import pytest
+from flamehaven_filesearch.engine.hybrid_search import BM25
 from flamehaven_filesearch.engine.quality_gate import (
     SearchMetaLearner,
     SearchQualityGate,
-    compute_search_confidence,
+    word_coverage,
 )
 
 # ---------------------------------------------------------------------------
-# compute_search_confidence
+# word_coverage
 # ---------------------------------------------------------------------------
 
 
-class TestComputeSearchConfidence:
-    def test_full_overlap_no_penalty(self):
-        uris = {"a", "b", "c"}
-        confidence = compute_search_confidence(0.8, uris, uris)
-        assert confidence == pytest.approx(0.8, abs=1e-4)
+def _coverage(question, *passages, others=()):
+    """word_coverage() of `passages` in an index that also has `others`."""
+    counts = [BM25.count_terms(text) for text in passages]
+    index = BM25()
+    index.fit_counts(counts + [BM25.count_terms(text) for text in others])
+    return word_coverage(question, counts, index)
 
-    def test_zero_overlap_collapses(self):
-        bm25 = {"a", "b"}
-        sem = {"c", "d"}
-        confidence = compute_search_confidence(1.0, bm25, sem)
-        assert confidence == pytest.approx(0.25, abs=1e-4)
 
-    def test_partial_overlap(self):
-        bm25 = {"a", "b", "c", "d"}
-        sem = {"c", "d", "e", "f"}
-        # intersection=2, smaller=4, larger=4 -> overlap=0.5, coverage=0.5
-        # agreement=0.5, floor=0.25 -> confidence=0.5
-        confidence = compute_search_confidence(1.0, bm25, sem)
-        assert confidence == pytest.approx(0.5, abs=1e-4)
+class TestWordCoverage:
+    def test_all_words_found(self):
+        assert _coverage("refund period", "The refund period is 14 days") == 1.0
 
-    def test_low_divergence_partial_penalty(self):
-        bm25 = {"a", "b", "c"}
-        sem = {"a", "b", "c", "d"}
-        # overlap=1.0, coverage=0.75 -> agreement=0.875
-        confidence = compute_search_confidence(1.0, bm25, sem)
-        assert confidence == pytest.approx(0.875, abs=1e-4)
+    def test_no_word_found(self):
+        assert _coverage("volcano height", "The refund period is 14 days") == 0.0
 
-    def test_empty_both_returns_raw(self):
-        confidence = compute_search_confidence(0.6, set(), set())
-        assert confidence == pytest.approx(0.6, abs=1e-4)
+    def test_other_forms_of_a_word_count(self):
+        assert _coverage("changing tyres", "How to change a tyre") == 1.0
 
-    def test_clamps_raw_score_above_1(self):
-        uris = {"a"}
-        confidence = compute_search_confidence(2.0, uris, uris)
-        assert confidence <= 1.0
+    def test_words_of_every_question_do_not_count(self):
+        text = "Refund within 14 days"
+        assert _coverage("how long do I have for a refund?", text) == 1.0
+        # what the sources cannot have in ASCII: "refund when can-do?"
+        refund, when = "\ud658\ubd88", "\uc5b8\uc81c"
+        can_i = "\ud560 \uc218 \uc788\ub098\uc694?"
+        assert _coverage(f"{refund} {when} {can_i}", f"{refund} 14") == 1.0
 
-    def test_clamps_raw_score_below_0(self):
-        uris = {"a"}
-        confidence = compute_search_confidence(-1.0, uris, uris)
-        assert confidence == 0.0
+    def test_only_words_of_every_question(self):
+        assert _coverage("what is it?", "Refund within 14 days") == 0.0
+        assert _coverage("who are you?", "who are you") == 1.0
 
-    def test_custom_div_gate(self):
-        # divergence=0.5, gate=1.0 -> factor=1-0.5=0.5
-        bm25 = {"a", "b"}
-        sem = {"b", "c"}
-        # intersection=1, union=3, jaccard=1/3, divergence=2/3
-        # gate=1.0 -> factor=1-2/3=0.333
-        confidence = compute_search_confidence(0.9, bm25, sem, div_gate=1.0)
-        assert 0.0 < confidence < 0.9
+    def test_rare_words_count_more(self):
+        others = ["price of bread", "price of milk", "price of salt"]
+        common = _coverage("price forklift", "price of eggs", others=others)
+        rare = _coverage("price forklift", "forklift rules", others=others)
+        assert common < 0.45 < rare
+
+    def test_best_passage_counts_not_all_of_them_together(self):
+        assert _coverage("red lamp", "a red door", "a lamp") == pytest.approx(0.5)
+
+    @pytest.mark.parametrize("question", ["", "?!"])
+    def test_nothing_to_look_for(self, question):
+        assert _coverage(question, "Refund within 14 days") == 0.0
+
+    def test_no_passage(self):
+        assert _coverage("refund") == 0.0
 
 
 # ---------------------------------------------------------------------------

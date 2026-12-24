@@ -13,16 +13,34 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 from .engine.knowledge_atom import chunk_and_inject, inject_chunks
+from .guard import refuse_file
 
 logger = logging.getLogger(__name__)
 _FILENAME_ALIAS_SPLIT_RE = re.compile(r"[\s._\-]+")
+_NOT_SAVED = "Indexed, but not saved to disk: it will be gone after a restart"
+_NO_TEXT = (
+    "No text could be read from this file, so only its name can be found. "
+    "PDF and Office files need: pip install flamehaven-filesearch[parsers]"
+)
+
+
+_NO_DATABASE = "The database did not accept the document; see the server log."
+
+
+class _StagedChunks:
+    """Collects chunk vectors so that they enter the index all at once."""
+
+    def __init__(self) -> None:
+        self.items: List[Dict[str, Any]] = []
+
+    def inject_essence(self, **item: Any) -> None:
+        self.items.append(item)
+
 
 _SUPPORTED_EXTS = {
     ".pdf",
     ".docx",
     ".doc",
-    ".hwp",
-    ".hwpx",
     ".md",
     ".txt",
     ".xlsx",
@@ -79,7 +97,8 @@ class IngestMixin:
     def _content_fingerprint(content: str) -> str:
         normalized = (content or "").replace("\r\n", "\n").strip()
         payload = normalized.encode("utf-8", errors="ignore")
-        return hashlib.sha1(payload).hexdigest()
+        # finds copies, protects nothing; stored with the documents
+        return hashlib.sha1(payload).hexdigest()  # nosec B324
 
     def _find_duplicate_upload(
         self,
@@ -106,12 +125,12 @@ class IngestMixin:
         fingerprint = self._content_fingerprint(content)
         file_path_lower = file_abs_path.lower()
 
-        for existing in docs:
-            metadata = existing.get("metadata") or {}
-            existing_path = str(metadata.get("file_path") or "")
-            if existing_path and existing_path.lower() == file_path_lower:
-                return None
+        paths = [str((d.get("metadata") or {}).get("file_path") or "") for d in docs]
+        if file_path_lower in (path.lower() for path in paths):
+            return None  # an update of that file
 
+        for existing, existing_path in zip(docs, paths):
+            metadata = existing.get("metadata") or {}
             existing_fingerprint = str(metadata.get("content_fingerprint") or "")
             if (
                 fingerprint
@@ -170,8 +189,18 @@ class IngestMixin:
         file_path: str,
         store_name: str = "default",
         max_size_mb: Optional[int] = None,
+        source_path: Optional[str] = None,
+        save: bool = True,
     ) -> Dict[str, Any]:
-        """Upload and index a file. Returns status dict."""
+        """
+        Upload and index a file. Returns status dict.
+
+        Args:
+            source_path: What identifies the document in its store: uploading
+                again with the same value replaces it. Default: the absolute
+                path of file_path.
+            save: Write the store to PERSIST_PATH (if set) right away.
+        """
         max_size_mb = max_size_mb or self.config.max_file_size_mb
 
         if not os.path.exists(file_path):
@@ -184,21 +213,35 @@ class IngestMixin:
                 "message": f"File too large: {size_mb:.1f}MB > {max_size_mb}MB",
             }
 
+        if not self._use_native_client:
+            refusal = refuse_file(file_path, self.config.max_unpacked_size_mb)
+            if refusal:
+                return {"status": "error", "message": refusal}
+
         ext = Path(file_path).suffix.lower()
         supported = _SUPPORTED_EXTS | self._image_extensions()
         if ext not in supported:
             logger.warning("File extension '%s' may not be supported", ext)
 
-        if store_name not in self.stores:
-            self.create_store(store_name)
+        try:
+            self._sync_from_database(store_name)
+            if store_name not in self.stores:
+                self.create_store(store_name)
+        except Exception as e:
+            if not self._database:
+                raise
+            logger.error("Database refused store '%s': %s", store_name, e)
+            return {"status": "error", "message": _NO_DATABASE}
 
-        file_abs_path = os.path.abspath(file_path)
+        file_abs_path = source_path or str(Path(file_path).resolve())
+        uri = self._stable_uri(store_name, file_abs_path)
         file_metadata = {
             "file_name": Path(file_path).name,
             "file_path": file_abs_path,
             "size_bytes": os.path.getsize(file_path),
             "file_type": ext,
             "store": store_name,
+            "uri": uri,
             "timestamp": time.time(),
         }
         self.gravitas_packer.compress_metadata(file_metadata)
@@ -209,18 +252,21 @@ class IngestMixin:
 
         extracted_content = file_metadata.pop("_extracted_content", None)
         obsidian_note = file_metadata.pop("_obsidian_note", None)
-        duplicate = self._find_duplicate_upload(
-            store_name,
-            file_abs_path=file_abs_path,
-            file_name=Path(file_path).name,
-            content=(
-                getattr(obsidian_note, "body", "") if obsidian_note is not None else ""
+        with self._index_lock:
+            duplicate = self._find_duplicate_upload(
+                store_name,
+                file_abs_path=file_abs_path,
+                file_name=Path(file_path).name,
+                content=(
+                    getattr(obsidian_note, "body", "")
+                    if obsidian_note is not None
+                    else ""
+                )
+                or extracted_content
+                or vision_text
+                or "",
+                obsidian_note=obsidian_note,
             )
-            or extracted_content
-            or vision_text
-            or "",
-            obsidian_note=obsidian_note,
-        )
         if duplicate is not None:
             logger.info(
                 "Skipped duplicate upload by filename/content alias: %s -> %s",
@@ -230,31 +276,33 @@ class IngestMixin:
             return {
                 "status": "success",
                 "store": store_name,
-                "file": file_path,
+                "file": source_path or file_path,
                 "size_mb": round(size_mb, 2),
                 "indexed": False,
                 "deduplicated": True,
                 "existing_uri": duplicate.get("uri"),
             }
 
-        if self.vector_store:
+        if self.vector_store and self._use_native_client:
             try:
                 self.vector_store.add_vector(
                     store_name=store_name,
-                    glyph=file_abs_path,
+                    glyph=uri,
                     vector=vector_essence,
                     essence=file_metadata,
                 )
             except Exception as e:
                 logger.warning("Vector store insert failed: %s", e)
 
-        self.chronos_grid.inject_essence(
-            glyph=file_abs_path,
-            essence=file_metadata,
-            vector_essence=vector_essence,
-        )
+        file_vector = {
+            "glyph": uri,
+            "essence": file_metadata,
+            "vector_essence": vector_essence,
+        }
 
         if self._use_native_client:
+            with self._index_lock:
+                self.chronos_grid.inject_essence(**file_vector)
             try:
                 logger.info("Uploading file: %s (%.2f MB)", file_path, size_mb)
                 upload_op = self.client.file_search_stores.upload_to_file_search_store(
@@ -285,7 +333,15 @@ class IngestMixin:
             vision_text=vision_text,
             extracted_content=extracted_content,
             obsidian_note=obsidian_note,
+            source_path=source_path,
+            file_vector=file_vector,
+            save=save,
         )
+
+    @staticmethod
+    def _stable_uri(store_name: str, doc_path: str) -> str:
+        """Key of a document in the stores and in the vector index."""
+        return f"local://{store_name}/{quote(doc_path, safe='')}"
 
     def _generate_file_vector(
         self, file_path: str, ext: str, file_metadata: Dict[str, Any]
@@ -337,13 +393,26 @@ class IngestMixin:
         return vec, vision_text
 
     def upload_files(
-        self, file_paths: List[str], store_name: str = "default"
+        self,
+        file_paths: List[str],
+        store_name: str = "default",
+        source_paths: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """Upload multiple files sequentially."""
+        """Upload multiple files sequentially; the store is saved once at the end."""
         results = [
-            {"file": fp, "result": self.upload_file(fp, store_name)}
-            for fp in file_paths
+            {
+                "file": source or fp,
+                "result": self.upload_file(
+                    fp, store_name, source_path=source, save=False
+                ),
+            }
+            for fp, source in zip(file_paths, source_paths or [None] * len(file_paths))
         ]
+        if any(r["result"]["status"] == "success" for r in results):
+            saved = self._snapshot_store(store_name)
+            for r in results:
+                if r["result"]["status"] == "success":
+                    self._report_saved(r["result"], saved)
         success_count = sum(1 for r in results if r["result"]["status"] == "success")
         return {
             "status": "completed",
@@ -361,6 +430,9 @@ class IngestMixin:
         vision_text: str = "",
         extracted_content: Optional[str] = None,
         obsidian_note: Optional[Any] = None,
+        source_path: Optional[str] = None,
+        file_vector: Optional[Dict[str, Any]] = None,
+        save: bool = True,
     ) -> Dict[str, Any]:
         """Store doc locally, inject chunk atoms, mark BM25 dirty."""
         ext = Path(file_path).suffix.lower()
@@ -373,7 +445,7 @@ class IngestMixin:
 
             content = extract_text(file_path)
 
-        abs_path = str(Path(file_path).resolve())
+        abs_path = source_path or str(Path(file_path).resolve())
         metadata: Dict[str, Any] = {
             "file_type": ext,
             "file_path": abs_path,
@@ -392,18 +464,17 @@ class IngestMixin:
         if obsidian_note is not None:
             metadata["obsidian"] = obsidian_note.to_metadata()
 
-        stable_uri = f"local://{store_name}/{quote(abs_path, safe='')}"
+        stable_uri = self._stable_uri(store_name, abs_path)
         doc = {
             "title": Path(file_path).name,
             "uri": stable_uri,
             "content": content,
             "metadata": metadata,
         }
-        self._store_local_doc(store_name, doc)
-        logger.info("Stored file locally: %s", file_path)
-
+        # Computing the vectors is the slow part, so it runs without the lock
+        staged = _StagedChunks()
+        atoms: Dict[str, Any] = {}
         if content:
-            self._atom_store_docs.setdefault(store_name, {})
             if (
                 ext == ".md"
                 and obsidian_note is not None
@@ -424,9 +495,9 @@ class IngestMixin:
                     file_abs_path=abs_path,
                     store_name=store_name,
                     stable_uri=stable_uri,
-                    chronos_grid=self.chronos_grid,
+                    chronos_grid=staged,
                     embedding_generator=self.embedding_generator,
-                    atom_store=self._atom_store_docs[store_name],
+                    atom_store=atoms,
                 )
             else:
                 chunk_and_inject(
@@ -434,19 +505,63 @@ class IngestMixin:
                     file_abs_path=abs_path,
                     store_name=store_name,
                     stable_uri=stable_uri,
-                    chronos_grid=self.chronos_grid,
+                    chronos_grid=staged,
                     embedding_generator=self.embedding_generator,
-                    atom_store=self._atom_store_docs[store_name],
+                    atom_store=atoms,
                 )
-        self._bm25_dirty.add(store_name)
 
-        # Persist snapshot so the store survives server restarts
-        if hasattr(self, "_snapshot_store"):
-            self._snapshot_store(store_name)
+        row_id = None
+        try:
+            if self.vector_store:
+                vectors = [*staged.items, *([file_vector] if file_vector else [])]
+                self.vector_store.replace_document(
+                    store_name,
+                    stable_uri,
+                    [(v["glyph"], v["vector_essence"], v["essence"]) for v in vectors],
+                )
+            if self._database:
+                row_id = self._database.add_doc(store_name, doc, atoms)
+        except Exception as e:
+            logger.error("Database refused %s: %s", file_path, e)
+            return {"status": "error", "message": _NO_DATABASE}
 
-        return {
+        with self._index_lock:
+            if store_name not in self.stores:  # deleted meanwhile
+                self.create_store(store_name)
+            if row_id is not None:
+                self._db_ids.setdefault(store_name, {})[stable_uri] = row_id
+            self._remove_chunks(store_name, stable_uri)
+            store_atoms = self._atom_store_docs[store_name]
+            if file_vector is not None:
+                self.chronos_grid.inject_essence(**file_vector)
+            for item in staged.items:
+                self.chronos_grid.inject_essence(**item)
+            store_atoms.update(atoms)
+            self._store_local_doc(store_name, doc)
+            self._bm25_dirty.add(store_name)
+        logger.info("Stored file locally: %s", file_path)
+
+        result = {
             "status": "success",
             "store": store_name,
-            "file": file_path,
+            "file": source_path or file_path,
             "size_mb": round(size_mb, 2),
         }
+        if not content and ext not in self._image_extensions():
+            logger.warning("No text extracted from %s", file_path)
+            result["message"] = _NO_TEXT
+        # Persist snapshot so the store survives server restarts
+        if save:
+            self._report_saved(result, self._snapshot_store(store_name))
+        return result
+
+    @staticmethod
+    def _report_saved(result: Dict[str, Any], saved: Optional[bool]) -> None:
+        """Add to an upload result whether it is on disk (None: persistence off)."""
+        if saved is None:
+            return
+        result["persisted"] = saved
+        if not saved:
+            result["message"] = " ".join(
+                filter(None, [result.get("message"), _NOT_SAVED])
+            )

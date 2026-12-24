@@ -12,7 +12,7 @@ from starlette.requests import Request
 
 from flamehaven_filesearch.admin_routes import (
     _parse_bearer_token,
-    _resolve_key_admin,
+    _find_admin,
     _try_oauth_admin,
     CreateAPIKeyRequest,
     CreateAPIKeyResponse,
@@ -136,14 +136,14 @@ class TestTryOAuthAdmin:
 
 
 # ---------------------------------------------------------------------------
-# _resolve_key_admin
+# _find_admin
 # ---------------------------------------------------------------------------
 
 
 class TestResolveKeyAdmin:
     def test_admin_key_env_match(self, monkeypatch):
         monkeypatch.setenv("FLAMEHAVEN_ADMIN_KEY", "env_admin_key_xyz")
-        result = _resolve_key_admin("env_admin_key_xyz")
+        result = _find_admin("env_admin_key_xyz")
         assert result == "admin"
 
     def test_invalid_key_raises_401(self):
@@ -161,7 +161,7 @@ class TestResolveKeyAdmin:
                     return_value=mock_km,
                 ):
                     with pytest.raises(HTTPException) as exc_info:
-                        _resolve_key_admin("bad_key")
+                        _find_admin("bad_key")
                     assert exc_info.value.status_code == 401
 
     def test_api_key_without_admin_perm_raises_403(self):
@@ -181,7 +181,7 @@ class TestResolveKeyAdmin:
                     return_value=mock_km,
                 ):
                     with pytest.raises(HTTPException) as exc_info:
-                        _resolve_key_admin("user_key")
+                        _find_admin("user_key")
                     assert exc_info.value.status_code == 403
 
     def test_api_key_with_admin_perm_returns_user(self):
@@ -201,7 +201,7 @@ class TestResolveKeyAdmin:
                     "flamehaven_filesearch.admin_routes.get_key_manager",
                     return_value=mock_km,
                 ):
-                    result = _resolve_key_admin("admin_key")
+                    result = _find_admin("admin_key")
                     assert result == "admin_user"
 
     def test_iam_provider_validates_token(self):
@@ -212,7 +212,7 @@ class TestResolveKeyAdmin:
                 "flamehaven_filesearch.admin_routes.get_iam_provider",
                 return_value=mock_iam,
             ):
-                result = _resolve_key_admin("iam_token")
+                result = _find_admin("iam_token")
                 assert result == "iam_user"
 
 

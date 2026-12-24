@@ -8,7 +8,9 @@ Endpoints:
 - GET /api/admin/usage - Get usage statistics
 """
 
+import hmac
 import logging
+import os
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -18,6 +20,7 @@ from .auth import get_iam_provider, get_key_manager
 from .cache import get_all_cache_stats, reset_all_caches
 from .config import Config
 from .oauth import is_jwt_format, oauth_has_admin, validate_oauth_token
+from .security import client_address, record_key, refuse_guessing
 from .usage_tracker import QuotaConfig, get_usage_tracker
 from .vector_store import create_vector_store
 
@@ -36,10 +39,10 @@ class CreateAPIKeyRequest(BaseModel):
         description="Permissions list. Default: [upload, search, stores]",
     )
     rate_limit_per_minute: int = Field(
-        default=100, description="Rate limit in requests per minute"
+        default=100, ge=1, description="Rate limit in requests per minute"
     )
     expires_in_days: Optional[int] = Field(
-        default=None, description="Days until expiration"
+        default=None, ge=1, description="Days until expiration"
     )
 
 
@@ -110,12 +113,10 @@ def _try_oauth_admin(key: str, config: Config) -> "Optional[str]":
     )
 
 
-def _resolve_key_admin(key: str) -> str:
+def _find_admin(key: str) -> str:
     """Resolve admin identity from env admin key, IAM provider, or API key with admin perm."""
-    import os
-
     admin_key = os.getenv("FLAMEHAVEN_ADMIN_KEY")
-    if admin_key and key == admin_key:
+    if admin_key and hmac.compare_digest(key.encode(), admin_key.encode()):
         return "admin"
 
     iam = get_iam_provider()
@@ -142,11 +143,16 @@ def _resolve_key_admin(key: str) -> str:
 def _get_admin_user(request: Request) -> str:
     """Extract and validate admin identity from the request Authorization header."""
     key = _parse_bearer_token(request)
-    config = Config.from_env()
-    user = _try_oauth_admin(key, config)
-    if user is not None:
-        return user
-    return _resolve_key_admin(key)
+    address = client_address(request)
+    refuse_guessing(address, key)
+    try:
+        user = _try_oauth_admin(key, Config.from_env()) or _find_admin(key)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            record_key(address, key, right=False)
+        raise
+    record_key(address, key, right=True)
+    return user
 
 
 # Admin endpoints
@@ -165,12 +171,7 @@ async def create_api_key(
     key_manager = get_key_manager()
 
     try:
-        default_permissions = key_data.permissions or [
-            "upload",
-            "search",
-            "stores",
-            "admin",
-        ]
+        default_permissions = key_data.permissions or ["upload", "search", "stores"]
         key_id, plain_key = key_manager.generate_key(
             user_id=current_user,
             name=key_data.name,
@@ -281,8 +282,8 @@ async def get_usage_stats(
     key_manager = get_key_manager()
 
     try:
-        stats = key_manager.get_usage_stats(user_id=current_user, days=days)
-        return stats
+        key_ids = [key.id for key in key_manager.list_keys(current_user)]
+        return get_usage_tracker().get_usage_by_keys(key_ids, days=days)
 
     except Exception as e:
         logger.error("Failed to get usage stats: %s", e)
@@ -329,10 +330,14 @@ async def flush_caches(current_user: str = Depends(_get_admin_user)):
 class QuotaConfigRequest(BaseModel):
     """Request to set quota configuration"""
 
-    daily_requests: int = Field(default=10000, description="Daily request limit")
-    daily_tokens: int = Field(default=1000000, description="Daily token limit")
-    monthly_requests: int = Field(default=300000, description="Monthly request limit")
-    monthly_tokens: int = Field(default=30000000, description="Monthly token limit")
+    daily_requests: int = Field(default=10000, ge=0, description="Daily request limit")
+    daily_tokens: int = Field(default=1000000, ge=0, description="Daily token limit")
+    monthly_requests: int = Field(
+        default=300000, ge=0, description="Monthly request limit"
+    )
+    monthly_tokens: int = Field(
+        default=30000000, ge=0, description="Monthly token limit"
+    )
     alert_threshold_pct: float = Field(
         default=80.0, description="Alert threshold percentage"
     )
@@ -343,19 +348,9 @@ class QuotaStatusResponse(BaseModel):
 
     api_key_id: str
     exceeded: bool
+    enforced: bool  # False: no quota was set, the numbers are only shown
     daily: dict
     monthly: dict
-
-
-class UsageStatsResponse(BaseModel):
-    """Response with usage statistics"""
-
-    total_requests: int
-    total_tokens: int
-    total_bytes: int
-    avg_duration_ms: float
-    success_rate: float
-    top_endpoints: List[tuple]
 
 
 @router.get("/usage/detailed")
@@ -415,185 +410,7 @@ async def get_detailed_usage(
         )
 
 
-@router.get("/usage/quota/{api_key_id}", response_model=QuotaStatusResponse)
-async def get_quota_status(
-    api_key_id: str,
-    current_user: str = Depends(_get_admin_user),
-):
-    """
-    Get quota status for an API key
-
-    Shows current usage against configured quotas
-    """
-    tracker = get_usage_tracker()
-    key_manager = get_key_manager()
-
-    try:
-        # Verify user owns the key
-        keys = key_manager.list_keys(current_user)
-        if not any(k.id == api_key_id for k in keys):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You don't own this API key",
-            )
-
-        quota_status = tracker.check_quota_exceeded(api_key_id)
-        quota_status["api_key_id"] = api_key_id
-
-        return quota_status
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Failed to get quota status: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get quota status",
-        )
-
-
-@router.post("/usage/quota/{api_key_id}")
-async def set_quota_config(
-    api_key_id: str,
-    quota_request: QuotaConfigRequest,
-    current_user: str = Depends(_get_admin_user),
-):
-    """
-    Set quota configuration for an API key
-
-    Configure daily/monthly limits and alert thresholds
-    """
-    tracker = get_usage_tracker()
-    key_manager = get_key_manager()
-
-    try:
-        # Verify user owns the key
-        keys = key_manager.list_keys(current_user)
-        if not any(k.id == api_key_id for k in keys):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You don't own this API key",
-            )
-
-        quota_config = QuotaConfig(
-            daily_requests=quota_request.daily_requests,
-            daily_tokens=quota_request.daily_tokens,
-            monthly_requests=quota_request.monthly_requests,
-            monthly_tokens=quota_request.monthly_tokens,
-            alert_threshold_pct=quota_request.alert_threshold_pct,
-        )
-
-        tracker.set_quota(api_key_id, quota_config)
-
-        return {
-            "status": "ok",
-            "message": f"Quota configured for {api_key_id}",
-            "config": {
-                "daily_requests": quota_config.daily_requests,
-                "daily_tokens": quota_config.daily_tokens,
-                "monthly_requests": quota_config.monthly_requests,
-                "monthly_tokens": quota_config.monthly_tokens,
-                "alert_threshold_pct": quota_config.alert_threshold_pct,
-            },
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Failed to set quota config: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to set quota configuration",
-        )
-
-
-@router.get("/usage/alerts")
-async def get_usage_alerts(
-    api_key_id: Optional[str] = None,
-    hours: int = 24,
-    current_user: str = Depends(_get_admin_user),
-):
-    """
-    Get recent usage alerts
-
-    Parameters:
-        api_key_id: Optional API key ID to filter by
-        hours: Number of hours to look back (default: 24)
-    """
-    tracker = get_usage_tracker()
-    key_manager = get_key_manager()
-
-    try:
-        # Verify user owns the key if specified
-        if api_key_id:
-            keys = key_manager.list_keys(current_user)
-            if not any(k.id == api_key_id for k in keys):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You don't own this API key",
-                )
-
-        alerts = tracker.get_recent_alerts(api_key_id=api_key_id, hours=hours)
-
-        return {
-            "period": f"last_{hours}_hours",
-            "total_alerts": len(alerts),
-            "alerts": alerts,
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Failed to get usage alerts: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get usage alerts",
-        )
-
-
-@router.get("/usage/trend")
-async def get_usage_trend(
-    api_key_id: Optional[str] = None,
-    days: int = 30,
-    current_user: str = Depends(_get_admin_user),
-):
-    """
-    Get daily usage breakdown for trend visualization (weekly/monthly dashboard).
-
-    Parameters:
-        api_key_id: Optional API key ID to filter by (omit for system-wide)
-        days: Number of days to include (default: 30)
-    """
-    tracker = get_usage_tracker()
-    key_manager = get_key_manager()
-
-    try:
-        if api_key_id:
-            keys = key_manager.list_keys(current_user)
-            if not any(k.id == api_key_id for k in keys):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You don't own this API key",
-                )
-
-        trend = tracker.get_usage_trend(api_key_id=api_key_id, days=days)
-
-        return {
-            "period_days": days,
-            "api_key_id": api_key_id or "all",
-            "data": trend,
-        }
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Failed to get usage trend: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to get usage trend",
-        )
-
-
+# Before /usage/quota/{api_key_id}, which would match it too
 @router.get("/usage/quota/global")
 async def get_global_quota_status(
     current_user: str = Depends(_get_admin_user),
@@ -604,6 +421,7 @@ async def get_global_quota_status(
     try:
         status_data = tracker.check_global_quota_exceeded()
         quota = tracker.get_quota(tracker.GLOBAL_QUOTA_KEY)
+        status_data["enforced"] = tracker.has_quota(tracker.GLOBAL_QUOTA_KEY)
         status_data["config"] = {
             "daily_requests": quota.daily_requests,
             "daily_tokens": quota.daily_tokens,
@@ -763,4 +581,184 @@ async def vacuum_vector_store(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to vacuum vector store",
+        )
+
+
+@router.get("/usage/quota/{api_key_id}", response_model=QuotaStatusResponse)
+async def get_quota_status(
+    api_key_id: str,
+    current_user: str = Depends(_get_admin_user),
+):
+    """
+    Get quota status for an API key
+
+    Shows current usage against configured quotas
+    """
+    tracker = get_usage_tracker()
+    key_manager = get_key_manager()
+
+    try:
+        # Verify user owns the key
+        keys = key_manager.list_keys(current_user)
+        if not any(k.id == api_key_id for k in keys):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You don't own this API key",
+            )
+
+        quota_status = tracker.check_quota_exceeded(api_key_id)
+        quota_status["api_key_id"] = api_key_id
+        quota_status["enforced"] = tracker.has_quota(api_key_id)
+
+        return quota_status
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Failed to get quota status: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to get quota status",
+        )
+
+
+@router.post("/usage/quota/{api_key_id}")
+async def set_quota_config(
+    api_key_id: str,
+    quota_request: QuotaConfigRequest,
+    current_user: str = Depends(_get_admin_user),
+):
+    """
+    Set quota configuration for an API key
+
+    Configure daily/monthly limits and alert thresholds
+    """
+    tracker = get_usage_tracker()
+    key_manager = get_key_manager()
+
+    try:
+        # Verify user owns the key
+        keys = key_manager.list_keys(current_user)
+        if not any(k.id == api_key_id for k in keys):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You don't own this API key",
+            )
+
+        quota_config = QuotaConfig(
+            daily_requests=quota_request.daily_requests,
+            daily_tokens=quota_request.daily_tokens,
+            monthly_requests=quota_request.monthly_requests,
+            monthly_tokens=quota_request.monthly_tokens,
+            alert_threshold_pct=quota_request.alert_threshold_pct,
+        )
+
+        tracker.set_quota(api_key_id, quota_config)
+
+        return {
+            "status": "ok",
+            "message": f"Quota configured for {api_key_id}",
+            "config": {
+                "daily_requests": quota_config.daily_requests,
+                "daily_tokens": quota_config.daily_tokens,
+                "monthly_requests": quota_config.monthly_requests,
+                "monthly_tokens": quota_config.monthly_tokens,
+                "alert_threshold_pct": quota_config.alert_threshold_pct,
+            },
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Failed to set quota config: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to set quota configuration",
+        )
+
+
+@router.get("/usage/alerts")
+async def get_usage_alerts(
+    api_key_id: Optional[str] = None,
+    hours: int = 24,
+    current_user: str = Depends(_get_admin_user),
+):
+    """
+    Get recent usage alerts
+
+    Parameters:
+        api_key_id: Optional API key ID to filter by
+        hours: Number of hours to look back (default: 24)
+    """
+    tracker = get_usage_tracker()
+    key_manager = get_key_manager()
+
+    try:
+        # Verify user owns the key if specified
+        if api_key_id:
+            keys = key_manager.list_keys(current_user)
+            if not any(k.id == api_key_id for k in keys):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You don't own this API key",
+                )
+
+        alerts = tracker.get_recent_alerts(api_key_id=api_key_id, hours=hours)
+
+        return {
+            "period": f"last_{hours}_hours",
+            "total_alerts": len(alerts),
+            "alerts": alerts,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Failed to get usage alerts: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to get usage alerts",
+        )
+
+
+@router.get("/usage/trend")
+async def get_usage_trend(
+    api_key_id: Optional[str] = None,
+    days: int = 30,
+    current_user: str = Depends(_get_admin_user),
+):
+    """
+    Get daily usage breakdown for trend visualization (weekly/monthly dashboard).
+
+    Parameters:
+        api_key_id: Optional API key ID to filter by (omit for system-wide)
+        days: Number of days to include (default: 30)
+    """
+    tracker = get_usage_tracker()
+    key_manager = get_key_manager()
+
+    try:
+        if api_key_id:
+            keys = key_manager.list_keys(current_user)
+            if not any(k.id == api_key_id for k in keys):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You don't own this API key",
+                )
+
+        trend = tracker.get_usage_trend(api_key_id=api_key_id, days=days)
+
+        return {
+            "period_days": days,
+            "api_key_id": api_key_id or "all",
+            "data": trend,
+        }
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Failed to get usage trend: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to get usage trend",
         )

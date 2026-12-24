@@ -17,7 +17,7 @@ from top to bottom whenever something behaves unexpectedly.
 
 ```bash
 python -m pip check                 # dependency integrity
-python -m flamehaven_filesearch.cli --help
+flamehaven-api --help
 python - <<'PY'
 from flamehaven_filesearch import FlamehavenFileSearch
 print("Version:", FlamehavenFileSearch().config.default_model)
@@ -54,7 +54,7 @@ PY
 
 - [ ] `pip check` passes.
 - [ ] `GEMINI_API_KEY` exported.
-- [ ] `DATA_DIR` writable (default: cwd).
+- [ ] `./data` and the folder in `PERSIST_PATH` writable.
 - [ ] `uvicorn` reachable (`which uvicorn`).
 
 ---
@@ -66,6 +66,13 @@ PY
 The validators reject filenames containing path separators, reserved names, or
 leading dots. The response body includes `detail` explaining the decision. If
 you genuinely need to import such files, rename them before upload.
+
+### Refused or shortened files
+
+- "Not a text file": a binary file with an extension that has no parser.
+- "The file unpacks to ...": raise `MAX_UNPACKED_SIZE_MB` if you trust the file.
+- Text is missing from the results: hidden, white or tiny text is not indexed. The log
+  says how many invisible characters were left out.
 
 ### Large Files (>50MB)
 
@@ -96,8 +103,11 @@ Default limits: `10/minute` for uploads, `100/minute` for searches/metrics.
 - To override, set environment variable `UPLOAD_RATE_LIMIT=30/minute` (and
   similar for other endpoints) before launching the API.
 - During pytest runs the custom `rate_limit_key` isolates suites via the
-  `PYTEST_CURRENT_TEST` marker. If you run multiple local servers concurrently,
-  export different `RATE_LIMIT_PREFIX` values.
+  `PYTEST_CURRENT_TEST` marker.
+- HTTP 429 with "Retry-After": the limit of the address, the
+  `rate_limit_per_minute` of the API key, a quota set by an administrator, or 20 wrong
+  keys from the address within a minute (`FAILED_KEYS_PER_MINUTE`).
+- HTTP 403 "This key may not use this store": the key has `store:NAME` for another store.
 
 ---
 
@@ -120,7 +130,8 @@ host (e.g., `docker logs`).
 | Issue | Resolution |
 |-------|------------|
 | `ModuleNotFoundError` in container | Rebuild after `pyproject.toml` edits: `docker build --no-cache ...` |
-| Volume permissions | Run `docker run -u $(id -u):$(id -g)` or adjust `DATA_DIR` owner |
+| Volume permissions | Run `docker run -u $(id -u):$(id -g)` or adjust the owner of the data folder |
+| No numbers in the dashboard | `/metrics` needs an admin key when the browser is not on the computer of the server; with Docker it never counts as local. Enter the key in the dashboard |
 | Health endpoint unreachable | Ensure reverse proxy forwards `/health` without authentication |
 
 ---
@@ -134,7 +145,7 @@ host (e.g., `docker logs`).
 When filing issues, attach:
 
 ```
-Environment: macOS 14.6, Python 3.11.9, flamehaven-filesearch 1.1.0
+Environment: macOS 14.6, Python 3.11.9, flamehaven-filesearch 1.7.0
 Command: curl ...
 Expected: ...
 Actual: ...

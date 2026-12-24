@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 # Module-level in-memory store: {cache_key: extracted_text}
 _cache: Dict[str, str] = {}
+# Uploads over HTTP have a new path each time and would fill the memory
+_MAX_FILES = 256
 _stats: Dict[str, int] = {"hits": 0, "misses": 0}
 # Reverse index: {resolved_path: set of cache_keys} — used by invalidate()
 _path_index: Dict[str, set] = {}
@@ -50,7 +52,8 @@ def cache_key(file_path: str, **config: Any) -> str:
     payload.update(config)
 
     key_str = json.dumps(payload, sort_keys=True, default=str)
-    return hashlib.md5(key_str.encode()).hexdigest()
+    # a name in the cache, protects nothing
+    return hashlib.md5(key_str.encode()).hexdigest()  # nosec B324
 
 
 def get(file_path: str, **config: Any) -> Optional[str]:
@@ -87,6 +90,8 @@ def put(file_path: str, text: str, **config: Any) -> None:
     # Update reverse index so invalidate() can find all keys for this path
     resolved = str(Path(file_path).resolve())
     _path_index.setdefault(resolved, set()).add(key)
+    if len(_path_index) > _MAX_FILES:
+        invalidate(next(iter(_path_index)))
     logger.debug("[ParseCache] PUT  %s (%d chars)", file_path, len(text))
 
 

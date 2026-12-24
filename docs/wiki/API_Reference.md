@@ -1,4 +1,4 @@
-# API Reference (v1.6.2)
+# API Reference
 
 All endpoints return JSON unless otherwise noted. Default base URL:
 `http://localhost:8000`.
@@ -24,15 +24,58 @@ that maps to `admin` (e.g., `filesearch:admin`).
 | Search       | `search`            |
 | Upload       | `upload`            |
 | Store Mgmt   | `stores`            |
-| Admin        | `admin`             |
+| Admin        | `admin` (includes all of the above) |
+
+A key without the needed permission gets HTTP 403, an expired key HTTP 401.
+`POST /api/admin/keys` creates keys with `upload`, `search` and `stores`; ask for
+`admin` explicitly in `permissions`.
+
+The permission `store:NAME` limits a key to that store: other stores give HTTP 403 and
+are not listed. It can be given several times, together with `search`, `upload` or
+`stores`. A key without any `store:` may use all stores, and so may `admin`. OAuth
+tokens: scope `filesearch:store:NAME`.
+
+Requests beyond the key's
+`rate_limit_per_minute` get HTTP 429 with `Retry-After`. So does an address that sent 20 wrong keys within a
+minute (`FAILED_KEYS_PER_MINUTE`); keys that it used before go on working.
 
 ---
 
-## ⚡ Search API (OMEGA Enhanced)
+## 📤 Upload API
+
+### `POST /api/upload/single`
+
+**Body (`multipart/form-data`):** `file` (required), `store` (default `default`),
+`path` (optional).
+
+`path` (e.g. `docs/README.md`; default: the file name) identifies the document in
+its store. Uploading again with the same `path` replaces the document. Send it to
+keep files with the same name in different folders apart.
+
+**Response fields:**
+
+- `persisted`: whether the store was written to `PERSIST_PATH`; `null` if that is
+  not set, in which case the document is lost when the server stops.
+- `deduplicated`: `true` if the store already had this content under this name.
+- `message`: set if no text could be read from the file or it was not saved.
+
+HTTP 400: a binary file that is no supported document, or an Office file that unpacks to
+more than `MAX_UNPACKED_SIZE_MB`. HTTP 413: larger than `MAX_FILE_SIZE_MB`. Text that a
+reader of the file cannot see is not indexed, see
+[Document_Parsing.md](Document_Parsing.md#hidden-text).
+
+### `POST /api/upload/multiple`
+
+Same rules for several `files`. Each entry of `files` in the response has its own
+`status` (`success` or `failed`) and `error`. Two files with the same name in one
+request: the second one fails. All files together may have `MAX_REQUEST_SIZE_MB`.
+
+---
+
+## ⚡ Search API
 
 ### `POST /api/search`
 
-New parameters added in **v1.4.0** for **Gravitas DSP** control.
 Semantic search uses the in-process index by default and can be routed to the
 PostgreSQL vector backend when `VECTOR_BACKEND=postgres`.
 
@@ -42,21 +85,19 @@ PostgreSQL vector backend when `VECTOR_BACKEND=postgres`.
 {
   "query": "SR9 resonance and DI2 capsule integrity",
   "store_name": "default",
-  "search_mode": "hybrid",
-  "top_k": 5,
-  "threshold": 0.7
+  "search_mode": "hybrid"
 }
 ```
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `query` | `string` | **Required** | The search query. |
-| `search_mode` | `string` | `hybrid` | `keyword`, `semantic`, or `hybrid`. |
-| `top_k` | `int` | 5 | Number of semantic results to return. |
-| `threshold` | `float` | 0.5 | Similarity threshold for semantic results. |
+| `store_name` | `string` | `default` | Store to search. HTTP 404 if there is no such store. |
+| `search_mode` | `string` | `keyword` | `keyword` (words, ranked by BM25), `semantic` (ranked by vector similarity), or `hybrid` (both). |
+| `model`, `max_tokens`, `temperature` | | from the configuration | Passed to the language model. |
 | `vector_backend` | `string` | `auto` | `auto`, `memory`, `postgres`, or `chronos`. |
 
-**Response (v1.6.2 Schema):**
+**Response:**
 
 ```json
 {
@@ -75,14 +116,26 @@ PostgreSQL vector backend when `VECTOR_BACKEND=postgres`.
 }
 ```
 
-`search_confidence` [0, 1] — Jaccard rank divergence-gated confidence for hybrid
-results. Present on all local search responses. Values:
-- `0.7` — keyword mode with match
-- `0.3` — keyword mode, no match (fallback)
-- Computed — hybrid mode (BM25 ∩ semantic agreement)
+`search_confidence` [0, 1] — how much of the question is found in the first source:
+the share of the question's words that its best passage has. Rare words count more,
+words such as "what" or "how" do not count. The same in all search modes, so the
+values can be compared. Not present in answers of Gemini's own file search.
+- `0.84` to `0.92` — the question is the title of the document (`exact_note_match`)
+- `0.0` — nothing found (`sources` is then empty)
+- Multimodal search gives the cosine similarity of the best hit instead;
+  `confidence_method` is then `vector_similarity`, otherwise `word_coverage`
 
-`low_confidence` — Boolean, present only when quality gate returns **INHIBIT**
-(confidence ≤ 0.45). Not present on PASS or FORGE results.
+`answer` has no images, and no links to addresses that stand neither in the documents nor
+in the question; an unknown bare address is replaced by `[link removed]`.
+
+HTTP 502 means that the language model gave no answer (wrong key, wrong model
+name, not reachable); the server log has the reason.
+
+`low_confidence` — `true` when `search_confidence` is 0.45 or less, otherwise not
+present: the store probably has no answer. It compares words, not meaning. A right
+answer in other words can be marked, also with Ollama embeddings, and a question
+about a known topic whose answer is missing is often not marked. See
+[Benchmarks.md](Benchmarks.md#accuracy) for how often.
 
 ```json
 {
@@ -98,7 +151,7 @@ results. Present on all local search responses. Values:
 Multimodal search with text + optional image input. Disabled by default.
 Enable with `MULTIMODAL_ENABLED=1`.
 
-**Image Constraints (v1.4.1+):**
+**Image Constraints:**
 - **Max Size:** 10MB (configurable via `MULTIMODAL_IMAGE_MAX_MB`)
 - **Timeout:** 30s for vision processing (configurable)
 - **Supported Types:** `image/png`, `image/jpeg`, `image/gif`, `image/webp`, `image/bmp`
@@ -149,11 +202,17 @@ Process multiple queries in a single request.
 
 ```json
 {
-  "queries": ["What is SR9?", "How to check DI2?"],
-  "store_name": "default",
-  "parallel": true
+  "queries": [
+    { "query": "What is SR9?", "store": "default" },
+    { "query": "How to check DI2?", "store": "default", "priority": 5 }
+  ],
+  "mode": "parallel",
+  "max_results": 5
 }
 ```
+
+`mode` is `sequential` (default) or `parallel`. Up to 100 queries. `max_results`
+limits the sources of each query (1-10, never more than `MAX_SOURCES`).
 
 ---
 
@@ -213,25 +272,32 @@ Clears the system cache (Admin permission required).
 
 ### `GET /api/admin/usage`
 
-Returns aggregated usage statistics for the current admin user.
+Requests made with the API keys of the current user.
 
 Query params: `days` (default: 30).
 
 **Response:**
 ```json
 {
-  "total_requests": 12400,
-  "total_tokens": 8200000,
-  "total_bytes": 524288000,
-  "avg_duration_ms": 142.3,
-  "success_rate": 0.987,
-  "top_endpoints": [["/api/search", 9800], ["/api/upload/single", 2100]]
+  "period_days": 30,
+  "total_requests": 11900,
+  "by_endpoint": {"/api/search": 9800, "/api/upload/single": 2100},
+  "by_key": {"key_ab12": 11900}
 }
 ```
 
 ### `GET /api/admin/usage/detailed`
 
-Detailed per-key usage for the past N hours. Params: `api_key_id` (optional), `hours` (default: 24).
+Usage of all keys, or of `api_key_id`, for the past `hours` (default: 24):
+`total_requests`, `total_tokens`, `total_bytes`, `avg_duration_ms`, `success_rate`
+(percent) and `top_endpoints`.
+
+### `GET`, `POST /api/admin/usage/quota/{api_key_id}` and `/api/admin/usage/quota/global`
+
+Reads or sets `daily_requests`, `daily_tokens`, `monthly_requests` and
+`monthly_tokens` of one key or of all keys together. `enforced` in the answer of `GET`
+is `false` until a quota is set. Beyond the quota, requests get HTTP 429. Days and
+months are UTC.
 
 ### `GET /api/admin/vector/stats`
 
@@ -253,14 +319,15 @@ Runs `VACUUM ANALYZE` on the vector table. Recommended after bulk deletes or lar
 
 ### `GET /health`
 
-No authentication required.
+No authentication required. HTTP 503 with `"status": "unhealthy"` if the search
+engine could not start.
 
-**Response (v1.6.1+):**
+**Response:**
 
 ```json
 {
   "status": "healthy",
-  "version": "1.4.2",
+  "version": "1.7.0",
   "uptime_seconds": 3600.0,
   "uptime_formatted": "1h 0m 0s",
   "uptime": "1h 0m 0s",
@@ -278,7 +345,7 @@ No authentication required.
 }
 ```
 
-`llm_provider` and `llm_model` (added v1.6.1) let the frontend and monitoring
+`llm_provider` and `llm_model` let the frontend and monitoring
 systems detect the active backend without reading env vars. `llm_model` is
 `"<provider>/<model>"` for non-Gemini providers, or the Gemini model name for
 the Gemini path.
@@ -287,17 +354,19 @@ the Gemini path.
 
 Returns structured JSON including config, cache stats, Prometheus counters, and
 Chronos-Grid stats. `config` block now includes `llm_provider`, `local_model`,
-`ollama_base_url` (added v1.6.1).
+`ollama_base_url`.
 
 ### `GET /prometheus`
-Exposes 25+ metrics, including:
-- `dsp_vectorization_latency_seconds`
-- `gravitas_compression_ratio`
-- `semantic_search_threshold_drops_total`
+Metrics in the Prometheus format, including:
+- `http_requests_total`, `http_request_duration_seconds`
+- `search_requests_total`, `search_duration_seconds`
+- `file_uploads_total`, `errors_total`, `rate_limit_exceeded_total`
 
 Notes:
 - Disabled by default. Enable with `FLAMEHAVEN_METRICS_ENABLED=1`.
-- Requires admin permission unless the request originates from an internal network.
+- Requires admin permission, except for programs and pages on the same computer. This also
+  applies to `/metrics`. Requests from a private network, through a proxy, from another
+  container or from another web site need the key.
 
 ---
 
@@ -330,11 +399,12 @@ Stream search results token-by-token. Available when the server is running.
 ```
 
 - Auth token validated on connect (10s timeout).
+- `query`, `max_tokens` and `temperature` have the same limits as in `POST /api/search`.
 - Streaming uses thread executor + async queue to avoid blocking the event loop.
 
 ---
 
-## 🏗️ SDK Usage (v1.4.2)
+## 🏗️ SDK Usage
 
 ```python
 from flamehaven_filesearch import FlamehavenFileSearch
@@ -346,8 +416,8 @@ fs = FlamehavenFileSearch(api_key="your_key")
 result = fs.search(
     "vacation policy", 
     search_mode="hybrid",
-    top_k=3
 )
 
-print(f"Refined Query: {result.refined_query}")
+print(result["answer"])
+print([source["title"] for source in result["sources"]])
 ```

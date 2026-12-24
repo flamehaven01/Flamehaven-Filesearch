@@ -5,7 +5,6 @@ Target: cover the 173 uncovered statements.
 
 import json
 import sqlite3
-import uuid
 from pathlib import Path
 
 import pytest
@@ -83,7 +82,6 @@ class TestAPIKeyManagerInit:
             ).fetchall()
             table_names = {t[0] for t in tables}
         assert "api_keys" in table_names
-        assert "api_key_usage" in table_names
 
     def test_hash_key(self, manager):
         h = manager._hash_key("test_key")
@@ -202,29 +200,6 @@ class TestListKeys:
         info = APIKeyManager._row_to_key_info(row)
         assert info.id == "kid1"
         assert info.is_active is True
-
-
-class TestLogUsage:
-    def test_log_usage_creates_record(self, manager):
-        key_id, _ = manager.generate_key("u1", "K")
-        manager.log_usage(
-            api_key_id=key_id,
-            request_id=str(uuid.uuid4()),
-            endpoint="/api/search",
-            method="POST",
-            status_code=200,
-            duration_ms=15,
-        )
-        stats = manager.get_usage_stats()
-        assert stats["total_requests"] >= 1
-
-    def test_get_usage_stats_by_user(self, manager):
-        key_id, _ = manager.generate_key("u_stats", "K")
-        manager.log_usage(key_id, str(uuid.uuid4()), "/api/search", "POST", 200, 10)
-        stats = manager.get_usage_stats(user_id="u_stats")
-        assert isinstance(stats, dict)
-        assert "total_requests" in stats
-        assert "by_endpoint" in stats
 
 
 # ---------------------------------------------------------------------------

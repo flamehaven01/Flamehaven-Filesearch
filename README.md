@@ -4,7 +4,7 @@
 
 # FLAMEHAVEN FileSearch
 
-### Self-hosted RAG search engine. Production-ready in 3 minutes.
+### Self-hosted document search engine with local indexing, hybrid retrieval, and explicit provider boundaries.
 
 [![CI](https://github.com/flamehaven01/Flamehaven-Filesearch/actions/workflows/ci.yml/badge.svg)](https://github.com/flamehaven01/Flamehaven-Filesearch/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/flamehaven-filesearch.svg)](https://pypi.org/project/flamehaven-filesearch/)
@@ -13,145 +13,142 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
-[![Docker](https://img.shields.io/badge/docker-ready-brightgreen.svg)](https://hub.docker.com/r/flamehaven/filesearch)
 
-[Quick Start](#-quick-start) • [Features](#-features) • [Documentation](#-documentation) • [API Reference](http://localhost:8000/docs) • [Contributing](#-contributing)
+[Quick Start](#quick-start) • [Features](#features) • [Security](#security) • [Documentation](#documentation) • [Contributing](#contributing)
 
 </div>
 
 ---
 
-## 🎯 Why FLAMEHAVEN FileSearch?
+## What It Is
 
-Stop sending your sensitive documents to third-party services. FLAMEHAVEN FileSearch is a production-grade RAG search engine — BM25+hybrid retrieval, 34 file formats, multi-LLM (Gemini, OpenAI, Claude, Ollama) — running self-hosted in minutes, not days.
+FLAMEHAVEN FileSearch indexes local documents, stores retrieval artifacts on infrastructure you control, and serves search through a Python SDK or FastAPI API.
 
-```bash
-# Gemini (cloud) — one command, three minutes
-docker run -d -p 8000:8000 -e GEMINI_API_KEY="your_key" flamehaven-filesearch:1.6.4
+The repository combines:
 
-# Ollama — fully local, zero API cost (Gemma, Llama, Mistral, Qwen, Phi …)
-# Step 1: pull a model  →  ollama pull gemma4:27b
-docker run -d -p 8000:8000 \
-  -e LLM_PROVIDER=ollama \
-  -e LOCAL_MODEL=gemma4:27b \
-  -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
-  flamehaven-filesearch:1.6.4
-```
+- local ingestion and parsing for 34 documented file formats
+- BM25 and hybrid retrieval over chunked document stores
+- optional answer generation through Gemini, Ollama, OpenAI-compatible, OpenAI, or Anthropic providers
+- self-hosted deployment paths for Docker, Python, and API-server usage
+
+What it does not claim:
+
+- third-party provider modes are not zero-trust or air-gapped
+- retrieval quality depends on parser coverage, provider choice, and corpus quality
+- local indexing does not by itself guarantee secure deployment
 
 <table>
 <tr>
 <td width="33%" align="center">
-<h3>🚀 Fast</h3>
-<p>Production deployment in 3 minutes<br/>
-Vector generation in &lt;1ms<br/>
-Zero ML dependencies</p>
+<h3>Retrieval Core</h3>
+<p>BM25, semantic, and hybrid retrieval<br/>
+Built-in vectors compare spelling, not meaning<br/>
+Zero heavy ML dependency in the default vectorizer</p>
 </td>
 <td width="33%" align="center">
-<h3>🔒 Private</h3>
-<p>100% self-hosted<br/>
-Your data never leaves your infrastructure<br/>
-Enterprise-grade security</p>
+<h3>Deployment Choices</h3>
+<p>Docker and Python SDK entry points<br/>
+Cloud-provider and local-provider modes<br/>
+Explicit API and admin boundaries</p>
 </td>
 <td width="33%" align="center">
-<h3>💰 Cost-Effective</h3>
-<p>Free tier: 1,500 queries/month<br/>
-No infrastructure costs<br/>
-Open source & MIT licensed</p>
+<h3>Trust Surface</h3>
+<p>28 attacks in the repository, run against a real server<br/>
+Benchmarks that you can repeat<br/>
+Operational caveats kept visible in-repo</p>
 </td>
 </tr>
 </table>
 
 ---
 
-## Features ✨
-
-### Core Capabilities
+## Features
 
 | Capability | Detail |
 |---|---|
-| **Search Modes** | Keyword, semantic, and hybrid (BM25+RRF) with automatic typo correction |
-| **Quality Gate** | Confidence-scored hybrid results (PASS/FORGE/INHIBIT). FORGE augments with keyword fallback; INHIBIT flags `low_confidence`. Self-adapting BM25 pool via EMA meta-learner. Zero new dependencies. |
-| **Obsidian Light Mode** | Markdown-first vault ingest with frontmatter, aliases, tags, wikilinks, heading-aware chunking, context enrichment, exact note resolution |
-| **34 File Formats** | PDF, DOCX/DOC, XLSX, PPTX, RTF, HTML, CSV, LaTeX, WebVTT, images + plain text — see [Document Parsing](docs/wiki/Document_Parsing.md) |
-| **RAG Pipeline** | Structure-aware chunking, KnowledgeAtom 2-level indexing, sliding-window context enrichment, mtime parse cache |
-| **Ultra-Fast Vectors** | DSP v2.0 generates embeddings in <1ms — no ML frameworks required |
-| **Source Attribution** | Every answer links back to the originating document and chunk |
-| **Framework SDKs** | LangChain, LlamaIndex, Haystack, CrewAI adapters out of the box |
-| **Enterprise Auth** | API key hashing (SHA256+salt), OAuth2/OIDC, fine-grained permissions |
-| **Admin Dashboard** | Real-time metrics, quota management, batch processing (1–100 queries) |
-| **Flexible Storage** | SQLite (default) · PostgreSQL + pgvector · Redis cache (optional) |
+| **Search modes** | Keyword (BM25), semantic (vectors), and hybrid (both rankings merged), with correction of typing errors. English and Korean word forms |
+| **Is the answer there?** | `search_confidence` says how much of the question was found; `low_confidence` marks results that probably do not answer it ([how often it is right](docs/wiki/Benchmarks.md)) |
+| **34 file formats** | PDF, DOCX/DOC, XLSX, PPTX, RTF, HTML, CSV, LaTeX, WebVTT, images and plain text, see [Document Parsing](docs/wiki/Document_Parsing.md) |
+| **Built-in vectors** | Hashes of words and parts of words: no model, no download, the same text always gives the same vector. Ollama embeddings are optional |
+| **Answers** | Gemini, OpenAI, Anthropic, Ollama or any OpenAI-compatible server; without one you get the best passages |
+| **Safe with documents of others** | Hidden text is left out, documents cannot pose as the question, answers cannot carry data out in a link or image, see [Security](#security) |
+| **Access** | API keys with permissions, for all stores or for one; limits and quotas per key; OAuth2/OIDC |
+| **Obsidian vaults** | Frontmatter, aliases, tags, wikilinks, search for a note by its name |
+| **Frameworks** | Adapters for LangChain, LlamaIndex, Haystack, CrewAI |
+| **Dashboard** | Search, upload, stores, keys and usage in the browser |
+| **Storage** | A folder (JSON) or PostgreSQL with pgvector; optional Redis cache |
 
-> **What changed in each release?** See [CHANGELOG.md](CHANGELOG.md) for the full version history.
+What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## Quick Start 🚀
+## Quick Start
 
-### Option 1: Docker (Recommended)
-
-The fastest path to production:
+### Docker
 
 ```bash
-docker run -d \
-  -p 8000:8000 \
+git clone https://github.com/flamehaven01/Flamehaven-Filesearch.git
+cd Flamehaven-Filesearch
+docker build -t flamehaven-filesearch .
+
+docker run -d -p 8000:8000 \
   -e GEMINI_API_KEY="your_gemini_api_key" \
-  -e FLAMEHAVEN_ADMIN_KEY="secure_admin_password" \
-  -v $(pwd)/data:/app/data \
-  flamehaven-filesearch:1.6.4
+  -e FLAMEHAVEN_ADMIN_KEY="a_long_random_value" \
+  -v "$(pwd)/data:/app/data" \
+  flamehaven-filesearch
 ```
 
-✅ Server running at `http://localhost:8000`
-
-### Option 2: Python SDK
-
-Perfect for integrating into existing applications:
-
-```python
-from flamehaven_filesearch import FlamehavenFileSearch, FileSearchConfig
-
-# Initialize
-config = FileSearchConfig(google_api_key="your_gemini_key")
-fs = FlamehavenFileSearch(config)
-
-# Upload and search
-fs.upload_file("company_handbook.pdf", store="docs")
-result = fs.search("What is our remote work policy?", store="docs")
-
-print(result['answer'])
-# Output: "Employees can work remotely up to 3 days per week..."
-```
-
-### Option 3: REST API
-
-For language-agnostic integration:
+With a model on your own computer instead of Gemini (`ollama pull gemma4:27b` first), replace the line with `GEMINI_API_KEY` by:
 
 ```bash
-# 1. Generate API key
-curl -X POST http://localhost:8000/api/admin/keys \
-  -H "X-Admin-Key: your_admin_key" \
-  -d '{"name":"production","permissions":["upload","search"]}'
+  -e LLM_PROVIDER=ollama \
+  -e LOCAL_MODEL=gemma4:27b \
+  -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
+```
 
-# 2. Upload document
+The server runs at `http://localhost:8000`, the dashboard at `http://localhost:8000/dashboard/`.
+
+### REST API
+
+```bash
+# 1. Create a key. "store:handbook" limits it to that store; leave it out for all stores
+curl -X POST http://localhost:8000/api/admin/keys \
+  -H "Authorization: Bearer $FLAMEHAVEN_ADMIN_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "intranet", "permissions": ["upload", "search", "stores", "store:handbook"]}'
+
+# 2. Create the store and upload a document
+curl -X POST http://localhost:8000/api/stores \
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "handbook"}'
 curl -X POST http://localhost:8000/api/upload/single \
-  -H "Authorization: Bearer sk_live_abc123..." \
-  -F "file=@document.pdf" \
-  -F "store=my_docs"
+  -H "Authorization: Bearer $API_KEY" \
+  -F "file=@handbook.pdf" -F "store=handbook"
 
 # 3. Search
 curl -X POST http://localhost:8000/api/search \
-  -H "Authorization: Bearer sk_live_abc123..." \
-  -H "Content-Type: application/json" \
-  -d 
-  '{ 
-    "query": "What are the main findings?",
-    "store": "my_docs",
-    "search_mode": "hybrid"
-  }'
+  -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"query": "How many days may I work from home?", "store_name": "handbook", "search_mode": "hybrid"}'
+```
+
+### Python
+
+```python
+from flamehaven_filesearch import Config, FlamehavenFileSearch
+
+# without a language model: the answer is the best passage
+fs = FlamehavenFileSearch(config=Config(persist_path="./index"), allow_offline=True)
+fs.create_store("handbook")
+fs.upload_file("handbook.pdf", store_name="handbook")
+result = fs.search("How many days may I work from home?", store_name="handbook", search_mode="hybrid")
+
+print(result["answer"])
+print([source["title"] for source in result["sources"]], result["search_confidence"])
 ```
 
 ---
 
-## 📦 Installation
+## Installation
 
 ```bash
 # Core package (HTML, CSV, LaTeX, WebVTT, plain-text parsing included — zero extra deps)
@@ -181,7 +178,7 @@ pip install flamehaven-filesearch[all]
 # Build from source
 git clone https://github.com/flamehaven01/Flamehaven-Filesearch.git
 cd Flamehaven-Filesearch
-docker build -t flamehaven-filesearch:1.6.4 .
+pip install -e ".[api,parsers]"
 ```
 
 ### Framework Integrations
@@ -209,7 +206,17 @@ tool = FlamehavenCrewAITool()           # pass to your agent's tools list
 
 ---
 
-## Configuration ⚙️
+## Trust Boundary
+
+- Document parsing and indexing happen locally inside the process you run.
+- Answer generation can cross an external-provider boundary when `LLM_PROVIDER` is set to a cloud service.
+- Ollama mode keeps generation local, but still depends on your own model/runtime configuration.
+- Security posture depends on how you deploy the API server, manage admin keys, and expose the service.
+- [SECURITY.md](SECURITY.md) says what is checked and what is not.
+
+---
+
+## Configuration
 
 ### LLM Provider Selection
 
@@ -254,7 +261,9 @@ export FLAMEHAVEN_ADMIN_KEY="your_secure_admin_password"
 ```bash
 export HOST="0.0.0.0"              # Bind address
 export PORT="8000"                  # Server port
-export REDIS_HOST="localhost"       # Distributed caching
+export PERSIST_PATH="./data/index"   # Keeps the documents; without it they are lost at a restart
+export CACHE_BACKEND="redis"        # Shared cache, needs flamehaven-filesearch[redis]
+export REDIS_HOST="localhost"       # Redis server
 export REDIS_PORT="6379"            # Redis port
 export MAX_OUTPUT_TOKENS="1024"     # Max answer tokens
 export TEMPERATURE="0.5"            # Model temperature (0.0–1.0)
@@ -276,78 +285,25 @@ export OBSIDIAN_RESPLIT_OVERLAP_CHARS=160
 
 This path preserves note structure and improves retrieval on dense vaults with many related notes. Operational details: [Obsidian Light Mode](docs/wiki/Obsidian_Light_Mode.md)
 
-### Advanced Configuration
-
-Create a `config.yaml` for fine-tuned control:
-
-```yaml
-vector_store:
-  quantization: int8
-  compression: gravitas_pack
-  
-search:
-  default_mode: hybrid
-  typo_correction: true
-  max_results: 10
-  
-security:
-  rate_limit: 100  # requests per minute
-  max_file_size: 52428800  # 50MB
-```
+All settings: [Configuration Reference](docs/wiki/Configuration.md).
 
 ---
 
-## 📊 Performance
+## Performance
 
-<table>
-<tr>
-<th>Metric</th>
-<th>Value</th>
-<th>Notes</th>
-</tr>
-<tr>
-<td>Vector Generation</td>
-<td><code>&lt;1ms</code></td>
-<td>DSP v2.0, zero ML dependencies</td>
-</tr>
-<tr>
-<td>Memory Footprint</td>
-<td><code>75% reduced</code></td>
-<td>Int8 quantization vs float32</td>
-</tr>
-<tr>
-<td>Metadata Size</td>
-<td><code>90% smaller</code></td>
-<td>Gravitas-Pack compression</td>
-</tr>
-<tr>
-<td>Test Suite</td>
-<td><code>1200 tests, 81% coverage</code></td>
-<td>All passing (pytest)</td>
-</tr>
-<tr>
-<td>Cold Start</td>
-<td><code>3 seconds</code></td>
-<td>Docker container ready</td>
-</tr>
-</table>
+Measured on one Windows PC with 8 processors, with the built-in vectors and without a language model:
 
-### Real-World Benchmarks
+| | v1.6.5 | v1.7.0 |
+|---|---|---|
+| Right document first, `hybrid` / `keyword` (43 questions not used while improving the search, 178 documents) | 77% / 28% | 81% / 81% |
+| Search in 1,000 documents, `hybrid` / `keyword` | 207 ms / 80 ms (commit `ec6f555`, shortly after v1.6.5) | 43 ms / 11 ms |
+| Attacks stopped, of 28 | 0 | 28 |
 
-```
-Environment: Docker on Apple M1 Mac, 16GB RAM
-Document Set: 500 PDFs, ~2GB total
-
-Health Check:           8ms
-Search (cache hit):     9ms
-Search (cache miss):    1,250ms  (includes Gemini API call)
-Batch Search (10):      2,500ms  (parallel processing)
-Upload (50MB file):     3,200ms  (with indexing)
-```
+How it was measured, what does not work well, and how to repeat it: [Benchmarks](docs/wiki/Benchmarks.md).
 
 ---
 
-## Architecture 🏗️
+## Architecture
 
 ```mermaid
 flowchart TD
@@ -363,13 +319,13 @@ flowchart TD
         FP["FileParser\n+ BackendRegistry\n(34 formats)"]
         Cache["ParseCache\n(mtime-based)"]
         Chunker["TextChunker\n+ KnowledgeAtom\n(chunk atoms)"]
-        DSP["DSP v2.0\nEmbedding Generator\n(&lt;1ms, zero-ML)"]
-        BM25["BM25 + RRF\nHybrid Search\n(v1.6.0)"]
+        DSP["DSP v2.0\nEmbedding Generator\n(no model)"]
+        BM25["BM25 + RRF\nHybrid Search"]
         Scorer["SemanticScorer\n+ TypoCorrector"]
     end
 
     subgraph Storage["Storage Layer"]
-        SQLite[("SQLite\nMetadata Store")]
+        SQLite[("JSON folder or\nPostgreSQL")]
         Vec[("Vector Store\n(local / pgvector)")]
         Redis[("Redis Cache\n(optional)")]
     end
@@ -382,7 +338,8 @@ flowchart TD
     Metrics["Metrics Logger"]
 
     Client --> Upload & Search & Admin
-    Upload --> FP
+    Upload --> Gate["guard.py\nno programs, no hidden text"]
+    Gate --> FP
     FP <-->|"cache hit/miss"| Cache
     FP --> Chunker
     Chunker --> DSP
@@ -395,7 +352,8 @@ flowchart TD
     Scorer -->|"gemini"| Gemini
     Scorer -->|"ollama"| Ollama
     Scorer -->|"openai/anthropic"| OAI
-    LLM --> Client
+    LLM --> Out["guard.py\nno foreign links or images"]
+    Out --> Client
 
     Admin --> Metrics
     Admin --> SQLite
@@ -406,188 +364,86 @@ flowchart TD
 
 ---
 
-## Security 🔒
+## Security
 
-FLAMEHAVEN takes security seriously:
+Documents are text from strangers, and a language model may follow what is written in them. So every document passes four gates (`flamehaven_filesearch/guard.py`):
 
-- ✅ **API Key Hashing** - SHA256 with salt
-- ✅ **Rate Limiting** - Per-key quotas (default: 100/min)
-- ✅ **Permission System** - Granular access control
-- ✅ **Audit Logging** - Complete request history
-- ✅ **OWASP Headers** - Security headers enabled by default
-- ✅ **Input Validation** - Strict file type and size checks
+1. **No programs, no archive bombs.** What an Office file unpacks to is limited.
+2. **No hidden text.** Invisible characters, hidden HTML elements, Markdown comments, white or tiny text in Word and PDF files do not enter the index.
+3. **Documents stay documents.** The prompt marks them with a random code that changes with every question. Access keys of known formats are not sent to the model provider.
+4. **Answers carry nothing out.** Images are removed, and links to addresses that are not in your documents.
 
-### Security Best Practices
+Around it: API keys for single stores, a stop after 20 wrong keys per minute, size limits before a body is read, security headers, a log with request numbers.
+
+`python benchmarks/run.py attacks` runs 28 attacks against a real server: v1.6.5 stops none of them, v1.7.0 stops all. That is no proof of safety. A model can still be persuaded by text that everybody can see, so check answers that matter. Limits, and how to report a problem: [SECURITY.md](SECURITY.md).
+
+Use HTTPS (nginx, Traefik) and a random admin key:
 
 ```bash
-# Use strong admin keys
 export FLAMEHAVEN_ADMIN_KEY=$(openssl rand -base64 32)
-
-# Enable HTTPS in production
-# (use nginx/traefik as reverse proxy)
-
-# Rotate API keys regularly
-curl -X DELETE http://localhost:8000/api/admin/keys/old_key_id \
-  -H "X-Admin-Key: $FLAMEHAVEN_ADMIN_KEY"
 ```
 
 ---
 
-## Roadmap 🗺️
+## Roadmap
 
-Full roadmap: [ROADMAP.md](ROADMAP.md)
-
-### v1.4.x (Completed)
-- [x] Multimodal search (image + text)
-- [x] HNSW vector indexing for faster search
-- [x] OAuth2/OIDC integration
-- [x] PostgreSQL backend (metadata + pgvector)
-- [x] Usage-budget controls and reporting
-- [x] pgvector tuning and reliability hardening
-- [x] CI/CD — ruff replaces flake8; pipelines fully green
-
-### v1.5.x (Completed)
-- [x] Universal Document Parser — 34 formats, zero doc-AI dependency (v1.5.0)
-- [x] Internal text chunker — structure-aware + token-aware, zero ML deps (v1.5.0)
-- [x] Framework integrations — LangChain, LlamaIndex, Haystack, CrewAI (v1.5.0)
-- [x] Backend Plugin Architecture — `AbstractFormatBackend` + `BackendRegistry` (v1.5.2)
-- [x] Parse cache — mtime-based, `extract_text(use_cache=True)` (v1.5.2)
-- [x] ContextExtractor — sliding-window RAG chunk enrichment (v1.5.2)
-- [x] Multi-provider LLM support — OpenAI, Claude, Ollama, Gemini (v1.5.3)
-
-### v1.6.0 (Completed)
-- [x] BM25 + RRF hybrid search — Korean+English tokenizer, lazy per-store index
-- [x] KnowledgeAtom 2-level indexing — chunk atoms with fragment URIs
-- [x] Stable URI scheme — `local://<store>/<quote(abs_path)>`, collision-free
-- [x] core.py mixin segmentation — 1258 → 221 lines, 3 focused modules
-- [x] Fix: `search_stream` double intent-refine bug
-
-### v1.6.1 (Completed)
-- [x] CC reduction — `seek_vector_resonance` CC 8→2, `_get_admin_user` CC 10→1
-- [x] Dispatch table pattern — `_transform_dict` unifies GravitasPacker compress/decompress
-- [x] `_record_upload_failure` helper — eliminates 2× duplicated metrics blocks in api.py
-- [x] `/health` exposes `llm_provider` + `llm_model` — frontend can detect active backend
-- [x] `config.to_dict()` exposes `llm_provider`, `local_model`, `ollama_base_url`
-- [x] Frontend: provider-aware model selector (Gemini dropdown ↔ local model badge)
-- [x] Frontend: upload accept list expanded to all 34 supported formats
-- [x] Frontend: store datalist auto-populated from `/api/metrics`
-- [x] Frontend: version badge synced to `v1.6.1` across all 6 dashboard pages
-- [x] Ruff F401/F841 — 5 lint errors resolved, CI green
-- [x] Admin: Stores tab — create / list / delete stores (`POST|GET|DELETE /api/stores`)
-- [x] Admin: Ops tab — usage stats (`GET /api/admin/usage`) + vector ops (stats / reindex / vacuum)
-- [x] Landing: "Manage" deep-link to `admin.html#stores` with hash-based tab routing
-
-### v1.6.2 (Completed)
-- [x] `engine/quality_gate.py` — `SearchQualityGate` (PASS/FORGE/INHIBIT), `SearchMetaLearner` (EMA alpha adaptation), `compute_search_confidence` (BM25/semantic agreement score with residual floor — `raw_rrf × max(floor, (overlap+coverage)/2)` — zero new deps)
-- [x] Hybrid search: confidence-scored results with FORGE keyword augmentation and INHIBIT flag
-- [x] `search_confidence` + `low_confidence` fields in search response schema
-- [x] BM25 pool size self-adapts via meta-learner alpha (keyword-dominant → larger pool)
-- [x] 25 tests, 99% coverage on `quality_gate.py`
-
-### v1.6.3 (Completed)
-- [x] P4 — Snapshot persistence (`persistence.py`, `core.py`): atomic JSON snapshots, cold-start restore
-- [x] P3 — Embedding provider abstraction: `OllamaEmbeddingProvider` + DSP fallback (`EMBEDDING_PROVIDER=ollama|dsp`)
-- [x] P6 — Non-neural query expansion (`engine/query_expansion.py`): optional synonym map, zero-ML recall lever
-- [x] P5 — Auto re-ingest watcher (`tools/watch_ingest.py`): content-fingerprint dedup, stdlib polling fallback
-- [x] P1 — `search_confidence` in REST response: `_provider_search` now computes confidence signal
-- [x] P2 — Configurable rate limits via env vars (`UPLOAD_RATE_LIMIT`, `SEARCH_RATE_LIMIT`)
-- [x] P0 bugfixes: live→file typo overcorrection, exact_note_match suppressed by query expansion
-
-### v1.6.4 (Completed)
-- [x] Refactor: `_restore_from_persistence` decomposed into `_inject_into_chronos`, `_restore_store_docs`, `_restore_store_atoms` — depth 5 → 3, CC 17 → 5 (`core.py`)
-- [x] Refactor: `list_keys` inner try/except extracted to `_decode_permissions` + `_row_to_key_info` static helpers — depth 4 → 2 (`auth.py`)
-- [x] Refactor: `_init_searcher` nested store-seed extracted to `_seed_default_store` — depth 4 → 2 (`api.py`)
-
-### v2.0.0 (Q3 2026)
-- [ ] Multi-language support (15+ languages) — multilingual stopwords + jieba
-- [ ] Kubernetes Helm charts
-- [ ] Distributed indexing
+[ROADMAP.md](ROADMAP.md)
 
 ---
 
-## Troubleshooting 🐛
+## Troubleshooting
 
 <details>
-<summary><b>❌ 401 Unauthorized Error</b></summary>
+<summary><b>401, 403 or 429</b></summary>
 
-**Problem:** API returns 401 when making requests.
-
-**Solutions:**
-1. Verify `FLAMEHAVEN_ADMIN_KEY` environment variable is set
-2. Check `Authorization: Bearer sk_live_...` header format
-3. Ensure API key hasn't expired (check admin dashboard)
+- **401**: no key, a wrong one or an expired one. The header is `Authorization: Bearer sk_live_...`; keys are created with the value of `FLAMEHAVEN_ADMIN_KEY`.
+- **403**: the key does not have the permission, or is for another store.
+- **429**: the limit of the key or of the address, or too many wrong keys. `Retry-After` says how long to wait.
 
 ```bash
-# Debug: Check if admin key is set
-echo $FLAMEHAVEN_ADMIN_KEY
-
-# Regenerate API key
+# Create a new key
 curl -X POST http://localhost:8000/api/admin/keys \
-  -H "X-Admin-Key: $FLAMEHAVEN_ADMIN_KEY" \
+  -H "Authorization: Bearer $FLAMEHAVEN_ADMIN_KEY" \
+  -H "Content-Type: application/json" \
   -d '{"name":"debug","permissions":["search"]}'
 ```
 </details>
 
 <details>
-<summary><b>🐌 Slow Search Performance</b></summary>
+<summary><b>Slow searches</b></summary>
 
-**Problem:** Searches taking >5 seconds.
-
-**Solutions:**
-1. Check cache hit rate: `FLAMEHAVEN_METRICS_ENABLED=1 curl http://localhost:8000/metrics`
-2. Enable Redis for distributed caching
-3. Verify Gemini API latency (should be <1.5s)
-
-```bash
-# Enable Redis caching
-docker run -d --name redis redis:7-alpine
-export REDIS_HOST=localhost
-```
+1. Most of the time is usually the language model: compare with `LLM_PROVIDER` unset and `allow_offline=True`.
+2. Install NumPy (`pip install numpy`); without it vector search is about 15 times slower.
+3. The first search after an upload builds the keyword index again. Upload many files with `/api/upload/multiple`.
 </details>
 
 <details>
-<summary><b>💾 High Memory Usage</b></summary>
+<summary><b>High memory usage</b></summary>
 
-**Problem:** Container using >2GB RAM.
-
-**Solutions:**
-1. Enable Redis with LRU eviction policy
-2. Reduce max file size in config
-3. Monitor with Prometheus endpoint
-
-```bash
-# Configure Redis memory limit
-docker run -d \
-  -p 6379:6379 \
-  redis:7-alpine \
-  --maxmemory 512mb \
-  --maxmemory-policy allkeys-lru
-```
+All documents and vectors are held in memory. Split them into several servers, lower `MAX_FILE_SIZE_MB`, or limit the cache with `CACHE_MAX_SIZE`.
 </details>
 
-More solutions in our [Wiki Troubleshooting Guide](docs/wiki/Troubleshooting.md).
+More: [Troubleshooting Guide](docs/wiki/Troubleshooting.md).
 
 ---
 
-## Documentation 📚
-
-### Documentation Hub
-
-Use the links below to jump to the most relevant guide.
+## Documentation
 
 | Topic | Description |
 |-------|-------------|
 | [Document Parsing](docs/wiki/Document_Parsing.md) | Supported formats, internal parsers, RAG chunking |
-| [Hybrid Search](docs/wiki/Hybrid_Search.md) | BM25+RRF, KnowledgeAtom indexing, stable URI scheme (v1.6.0) |
+| [Hybrid Search](docs/wiki/Hybrid_Search.md) | How documents are ranked, and how `search_confidence` is computed |
 | [Obsidian Light Mode](docs/wiki/Obsidian_Light_Mode.md) | Markdown-first vault ingest, exact note resolution, dense-note retrieval tuning |
 | [Framework Integrations](docs/wiki/Framework_Integrations.md) | LangChain, LlamaIndex, Haystack, CrewAI adapters |
 | [API Reference](docs/wiki/API_Reference.md) | REST endpoints, payloads, rate limits |
-| [Architecture](docs/wiki/Architecture.md) | How all layers fit together (v1.6.0) |
+| [Architecture](docs/wiki/Architecture.md) | How all layers fit together |
 | [Configuration Reference](docs/wiki/Configuration.md) | Full list of environment variables and config fields |
 | [Production Deployment](docs/wiki/Production_Deployment.md) | Docker, systemd, reverse proxy, scaling tips |
 | [Troubleshooting](docs/wiki/Troubleshooting.md) | Step-by-step debugging playbook |
-| [Benchmarks](docs/wiki/Benchmarks.md) | Performance measurements and methodology |
-| [Release and Tagging](docs/wiki/Release_and_Tagging.md) | Release checklist, tag policy, and next tag guidance |
+| [Built-in vectors](docs/wiki/Gravitas_DSP_Engine.md) | What they can do and what not |
+| [pgvector](docs/PGVECTOR_TUNING.md) | Tuning the PostgreSQL backend |
+| [Benchmarks](docs/wiki/Benchmarks.md) | Accuracy, speed, attacks, and how to repeat them |
+| [Release and Tagging](docs/wiki/Release_and_Tagging.md) | Release checklist and tag policy |
 
 These Markdown files live inside the repository so they stay versioned alongside the code. Feel free to contribute improvements via pull requests.
 
@@ -601,17 +457,16 @@ These Markdown files live inside the repository so they stay versioned alongside
 
 ---
 
-## Contributing 🤝
+## Contributing
 
-We love contributions! FLAMEHAVEN is better because of developers like you.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and guidelines. The tests:
 
-### Good First Issues
-
-- 🟢 **[Easy]** Add dark mode to admin dashboard (1-2 hours)
-- 🟡 **[Medium]** PostgreSQL backend for usage tracker (multi-instance deployments)
-- 🔴 **[Advanced]** Kubernetes Helm charts for production deployment
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and guidelines.
+```bash
+pip install -e ".[dev,api]"
+pytest tests/
+black --check flamehaven_filesearch/ tests/ examples/
+ruff check flamehaven_filesearch/ tests/ examples/
+```
 
 ### Contributors
 
@@ -621,27 +476,27 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and guidelines.
 
 ---
 
-## Community & Support 💬
+## Community & Support
 
-- **💬 Discussions:** [GitHub Discussions](https://github.com/flamehaven01/Flamehaven-Filesearch/discussions)
-- **🐛 Bug Reports:** [GitHub Issues](https://github.com/flamehaven01/Flamehaven-Filesearch/issues)
-- **🔒 Security:** security@flamehaven.space
-- **📧 General:** info@flamehaven.space
+- **Discussions:** [GitHub Discussions](https://github.com/flamehaven01/Flamehaven-Filesearch/discussions)
+- **Bug reports:** [GitHub Issues](https://github.com/flamehaven01/Flamehaven-Filesearch/issues)
+- **Security:** security@flamehaven.space
+- **General:** info@flamehaven.space
 
 ---
 
-## License 📄
+## License
 
 Distributed under the MIT License. See [LICENSE](LICENSE) for more information.
 
 ---
 
-## 🙏 Acknowledgments
+## Acknowledgments
 
 Built with amazing open source tools:
 
 - [FastAPI](https://fastapi.tiangolo.com/) - Modern Python web framework
-- [Google Gemini](https://ai.google.dev/) - Semantic understanding and reasoning
+- [Google Gemini](https://ai.google.dev/) - Default language model
 - [SQLite](https://www.sqlite.org/) - Lightweight, embedded database
 - [Redis](https://redis.io/) - In-memory caching (optional)
 
@@ -649,10 +504,6 @@ Built with amazing open source tools:
 
 <div align="center">
 
-**[⭐ Star us on GitHub](https://github.com/flamehaven01/Flamehaven-Filesearch)** • **[📖 Docs Hub](docs/wiki/README.md)** • **[🚀 Deploy Now](#-quick-start)**
-
-Built with 🔥 by the Flamehaven Core Team
-
-*Last updated: May 17, 2026 • Current release tag: v1.6.4 • Working tree: clean*
+Built by the Flamehaven Core Team
 
 </div>

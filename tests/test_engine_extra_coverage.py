@@ -661,12 +661,12 @@ class TestWsRoutesHelpers:
     def test_validate_token_empty(self):
         from flamehaven_filesearch.ws_routes import _validate_token
 
-        assert _validate_token("") is False
+        assert _validate_token("", "test") is None
 
     def test_validate_token_invalid(self):
         from flamehaven_filesearch.ws_routes import _validate_token
 
-        assert _validate_token("invalid_key_xyz_123") is False
+        assert _validate_token("invalid_key_xyz_123", "test") is None
 
     def test_validate_token_valid(self):
         from flamehaven_filesearch.ws_routes import _validate_token
@@ -678,8 +678,8 @@ class TestWsRoutesHelpers:
             name="ws_test",
             permissions=["search"],
         )
-        result = _validate_token(plain_key)
-        assert result is True
+        result = _validate_token(plain_key, "test")
+        assert result.id == key_id
         km.revoke_key(key_id)
 
 

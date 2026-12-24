@@ -129,9 +129,24 @@ def test_quantized_storage_is_one_byte_per_value(module):
     assert stored.itemsize == 1
 
 
-def test_no_numpy_skips_vectors_of_another_length(monkeypatch):
+def test_vectors_of_another_length_are_skipped(module):
     """Ollama vectors and the 384-value DSP fallback can share one grid."""
-    grid = _grid(_load_without_numpy(monkeypatch), TEXTS[:1])
+    grid = _grid(module, TEXTS[:1])
     grid.inject_essence("other model", "other model", [0.5] * 768)
-    results = grid.seek_vector_resonance(_embed(TEXTS[0]))
-    assert [essence for essence, _ in results] == [TEXTS[0]]
+    grid.inject_essence(TEXTS[1], TEXTS[1], _embed(TEXTS[1]))
+    results = grid.seek_vector_resonance(_embed(TEXTS[1]), top_k=5)
+    assert [essence for essence, _ in results] == [TEXTS[1], TEXTS[0]]
+    assert [e for e, _ in grid.seek_vector_resonance([0.5] * 768)] == ["other model"]
+    assert grid.seek_vector_resonance([0.5] * 100) == []
+
+
+def test_hnsw_query_of_another_length_finds_nothing():
+    pytest.importorskip("numpy")
+
+    class Index:
+        def knn_query(self, vector, k):
+            raise RuntimeError("Wrong dimensionality of the vectors")
+
+    grid = _grid(default_module, TEXTS[:1])
+    grid._hnsw_index = Index()
+    assert grid._hnsw_vector_resonance([0.5] * 768, 3) == []

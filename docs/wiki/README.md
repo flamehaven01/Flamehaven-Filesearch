@@ -11,12 +11,14 @@ Versioned documentation for `Flamehaven-Filesearch`.
 | [Configuration](Configuration.md) | Environment variables, config fields, provider/backend options |
 | [Document Parsing](Document_Parsing.md) | Supported formats and extraction behavior |
 | [Hybrid Search](Hybrid_Search.md) | BM25, semantic retrieval, RRF, KnowledgeAtom flow |
-| [Benchmarks](Benchmarks.md) | Performance notes and measurement approach |
+| [Built-in vectors](Gravitas_DSP_Engine.md) | What they can do and what not |
+| [Benchmarks](Benchmarks.md) | Accuracy, speed, attacks, and how to repeat them |
+| [Security](../../SECURITY.md) | What is protected and what is not |
 | [Framework Integrations](Framework_Integrations.md) | LangChain, LlamaIndex, Haystack, CrewAI adapters |
 | [Production Deployment](Production_Deployment.md) | Docker and service deployment guidance |
 | [Troubleshooting](Troubleshooting.md) | Common failures and remediation steps |
 
-## Obsidian / Vault Operations
+## Other
 
 | Topic | Description |
 |---|---|

@@ -14,13 +14,37 @@ Algorithms absorbed from open standards and custom implementations:
 All functions take a file path (str) and return plain UTF-8 text.
 """
 
+import codecs
 import csv
+import io
 import logging
 import re
 from html.parser import HTMLParser
 from typing import List
 
+from ..guard import is_hidden_element
+
 logger = logging.getLogger(__name__)
+
+
+def read_text(file_path: str) -> str:
+    """
+    Read a text file as UTF-8, UTF-16 (with byte order mark) or CP949, which
+    Korean Windows programs write. Bytes that fit none of them are left out.
+    """
+    with open(file_path, "rb") as fh:
+        data = fh.read()
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = data.decode("utf-16", errors="ignore")
+    else:
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            try:
+                text = data.decode("cp949")
+            except UnicodeDecodeError:
+                text = data.decode("utf-8-sig", errors="ignore")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -29,6 +53,11 @@ logger = logging.getLogger(__name__)
 
 # Tags whose content should be completely suppressed
 _HTML_SKIP_TAGS = frozenset({"script", "style", "head", "noscript", "template"})
+
+# Elements without an end tag
+_HTML_VOID_TAGS = frozenset(
+    "area base br col embed hr img input link meta source track wbr".split()
+)
 
 # Block-level tags that should produce a newline in the output
 _HTML_BLOCK_TAGS = frozenset(
@@ -71,21 +100,38 @@ class _HTMLTextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self._parts: List[str] = []
         self._skip_depth: int = 0
+        # Tag of the hidden element that is being skipped, and how many are open
+        self._hidden_tag: str = ""
+        self._hidden_open: int = 0
 
     def handle_starttag(self, tag: str, attrs) -> None:
+        if self._hidden_tag:
+            if tag == self._hidden_tag == "p":  # ends the paragraph before it
+                self._hidden_tag = ""
+            else:
+                self._hidden_open += tag == self._hidden_tag
+                return
+        if tag not in _HTML_VOID_TAGS and is_hidden_element(attrs):
+            self._hidden_tag, self._hidden_open = tag, 1
+            return
         if tag in _HTML_SKIP_TAGS:
             self._skip_depth += 1
         if tag in _HTML_BLOCK_TAGS and self._skip_depth == 0:
             self._parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
+        if self._hidden_tag:
+            self._hidden_open -= tag == self._hidden_tag
+            if not self._hidden_open:
+                self._hidden_tag = ""
+            return
         if tag in _HTML_SKIP_TAGS:
             self._skip_depth = max(0, self._skip_depth - 1)
         if tag in _HTML_BLOCK_TAGS and self._skip_depth == 0:
             self._parts.append("\n")
 
     def handle_data(self, data: str) -> None:
-        if self._skip_depth == 0 and data:
+        if self._skip_depth == 0 and not self._hidden_tag and data:
             self._parts.append(data)
 
     def get_text(self) -> str:
@@ -97,8 +143,7 @@ class _HTMLTextExtractor(HTMLParser):
 def extract_html(file_path: str) -> str:
     """Extract visible text from an HTML file using stdlib html.parser."""
     try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
-            content = fh.read()
+        content = read_text(file_path)
         parser = _HTMLTextExtractor()
         parser.feed(content)
         return parser.get_text()
@@ -113,12 +158,12 @@ def extract_html(file_path: str) -> str:
 # WebVTT
 # ---------------------------------------------------------------------------
 
-# Matches timestamp lines: HH:MM:SS.mmm --> HH:MM:SS.mmm [optional cue settings]
+# Matches timestamp lines: [HH:]MM:SS.mmm --> [HH:]MM:SS.mmm [optional cue settings]
 _VTT_TIMESTAMP_RE = re.compile(
-    r"^\d{2}:\d{2}:\d{2}\.\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}\.\d{3}"
+    r"^(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}\s+-->\s+(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}"
 )
 # Strips inline VTT tags: <b>, </i>, <c.color>, <00:01:02.000>
-_VTT_TAG_RE = re.compile(r"<[^>]+>")
+_VTT_TAG_RE = re.compile(r"<[^<>]+>")
 
 
 def extract_vtt(file_path: str) -> str:
@@ -129,8 +174,7 @@ def extract_vtt(file_path: str) -> str:
     Returns speaker text as newline-separated plain text.
     """
     try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
-            lines = fh.readlines()
+        lines = read_text(file_path).splitlines()
     except Exception as exc:
         logger.warning("[FormatParsers] VTT read failed for %s: %s", file_path, exc)
         return ""
@@ -202,6 +246,27 @@ _LATEX_SUPPRESS_ENVS = [
 ]
 
 
+def _latex_sub(pattern: str, replacement, text: str) -> str:
+    """
+    re.sub for patterns that end with a brace. A "{" that is never closed would
+    make each match attempt run to the end of the file.
+    """
+    closed = text.rfind("}") + 1
+    text = text[:closed] + text[closed:].replace("{", " ")
+    return re.sub(pattern, replacement, text)
+
+
+def _latex_without(env: str, text: str) -> str:
+    """The text without the environment `env`."""
+    name = re.escape(env)
+    end = r"\\end\{" + name + r"\*?\}"
+    ends = [match.end() for match in re.finditer(end, text)]
+    if not ends:
+        return text
+    pattern = r"\\begin\{" + name + r"\*?\}.*?" + end
+    return re.sub(pattern, " ", text[: ends[-1]], flags=re.DOTALL) + text[ends[-1] :]
+
+
 def extract_latex(file_path: str) -> str:
     """
     Extract readable text from a LaTeX (.tex) file.
@@ -214,45 +279,45 @@ def extract_latex(file_path: str) -> str:
     5. Remove remaining LaTeX commands and braces
     """
     try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
-            content = fh.read()
+        content = read_text(file_path)
     except Exception as exc:
         logger.warning("[FormatParsers] LaTeX read failed for %s: %s", file_path, exc)
         return ""
 
-    # 1. Strip line comments
-    content = re.sub(r"%.*$", "", content, flags=re.MULTILINE)
+    # 1. Strip line comments, but not after \%, which is a percent sign
+    content = re.sub(r"(?<!\\)%.*$", "", content, flags=re.MULTILINE)
+    content = content.replace(r"\%", "%")
 
-    # 2. Remove suppressed environments (build pattern via concatenation to avoid rf-string issues)
+    # 2. Remove suppressed environments
     for env in _LATEX_SUPPRESS_ENVS:
-        env_pat = re.escape(env)
-        pattern = r"\\begin\{" + env_pat + r"\*?\}.*?\\end\{" + env_pat + r"\*?\}"
-        content = re.sub(pattern, " ", content, flags=re.DOTALL)
+        content = _latex_without(env, content)
 
     # 3. Promote structural commands to readable headings
-    content = re.sub(
+    content = _latex_sub(
         r"\\(?:part|chapter|section|subsection|subsubsection)\*?\{([^}]+)\}",
         r"\n\n\1\n",
         content,
     )
-    content = re.sub(r"\\(?:title|author|abstract)\{([^}]+)\}", r"\n\1\n", content)
+    content = _latex_sub(r"\\(?:title|author|abstract)\{([^}]+)\}", r"\n\1\n", content)
 
     # 4. Unwrap inline text commands — keep the argument text
-    content = re.sub(
+    content = _latex_sub(
         r"\\(?:text(?:bf|it|tt|rm|sc|sf|up|md|normal|font)|emph|mbox|hbox|vbox)\{([^}]+)\}",
         r"\1",
         content,
     )
 
     # 5. Remove \item, \label, \ref, \cite etc (keep argument if present)
-    content = re.sub(
-        r"\\(?:item|label|ref|cite|footnote|caption)(?:\[[^\]]*\])?(?:\{([^}]*)\})?",
+    content = _latex_sub(
+        r"\\(?:item|label|ref|cite|footnote|caption)(?:\[[^\]]{0,200}\])?(?:\{([^}]*)\})?",
         lambda m: (" " + m.group(1) + " ") if m.group(1) else " ",
         content,
     )
 
     # 6. Remove remaining LaTeX commands with their arguments
-    content = re.sub(r"\\[a-zA-Z]+(?:\[[^\]]*\])*(?:\{[^}]*\})*", " ", content)
+    content = _latex_sub(
+        r"\\[a-zA-Z]+(?:\[[^\]]{0,200}\])*(?:\{[^}]*\})*", " ", content
+    )
     content = re.sub(r"\\.", " ", content)  # \\ \, \[ etc.
 
     # 7. Remove leftover braces and special chars
@@ -278,23 +343,20 @@ def extract_csv(file_path: str) -> str:
     Falls back to comma-separated on detection failure.
     """
     try:
-        with open(file_path, newline="", encoding="utf-8", errors="ignore") as fh:
-            sample = fh.read(8192)
-            fh.seek(0)
+        text = read_text(file_path)
+        try:
+            dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t|:")
+            if dialect.delimiter not in {",", ";", "\t", "|", ":"}:
+                raise csv.Error("unexpected delimiter")
+        except csv.Error:
+            dialect = csv.excel  # type: ignore[assignment]
 
-            try:
-                dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|:")
-                if dialect.delimiter not in {",", ";", "\t", "|", ":"}:
-                    raise csv.Error("unexpected delimiter")
-            except csv.Error:
-                dialect = csv.excel  # type: ignore[assignment]
-
-            reader = csv.reader(fh, dialect=dialect)
-            lines = [
-                "\t".join(cell.strip() for cell in row)
-                for row in reader
-                if any(cell.strip() for cell in row)
-            ]
+        reader = csv.reader(io.StringIO(text, newline=""), dialect=dialect)
+        lines = [
+            "\t".join(cell.strip() for cell in row)
+            for row in reader
+            if any(cell.strip() for cell in row)
+        ]
         return "\n".join(lines)
     except Exception as exc:
         logger.warning(

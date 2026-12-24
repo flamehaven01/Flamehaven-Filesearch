@@ -1,113 +1,107 @@
-# Benchmark Report (v1.6.4)
+# Benchmarks
 
-Performance metrics for **Flamehaven FileSearch v1.6.4** featuring the **Gravitas DSP Engine**, **BM25+RRF Hybrid Search**, and **KnowledgeAtom** chunk indexing.
+All numbers on this page come from [`benchmarks/history.jsonl`](../../benchmarks/history.jsonl), one line per run. [`benchmarks/README.md`](../../benchmarks/README.md) says how to repeat them:
 
-> **For comprehensive performance baselines, see:** [`docs/PERFORMANCE_BASELINE.md`](../PERFORMANCE_BASELINE.md)
-> This document provides detailed benchmarks, monitoring guidelines, and historical performance data.
+```bash
+python benchmarks/run.py accuracy
+python benchmarks/run.py speed
+python benchmarks/run.py attacks
+python benchmarks/run.py dogfood
+python benchmarks/run.py show
+```
 
----
+Measured on 2026-12-24 on one Windows 11 PC (8 processors, Python 3.12, NumPy, in-memory backend, built-in vectors, no language model). Other machines give other times.
 
-## 1. Test Environment
+## Accuracy
 
-| Component | Value |
-|-----------|-------|
-| CPU | 4 vCPU (Intel Xeon, 3.1 GHz) |
-| RAM | 16 GB |
-| Backend | **Gravitas DSP v2.0** (Zero ML dependency) |
-| Vector Store | **Chronos-Grid** (Quantized int8) |
-| Hybrid Search | **BM25 + RRF** (k1=1.5, b=0.75, k=60) |
-| Test Suite | `pytest tests/` — 1200 tests pass, 20 skipped (81% coverage) |
+How often the right document comes first, among 178 short English and Korean documents:
 
----
+| Questions | Search mode | v1.6.5 | v1.7.0 |
+|---|---|---|---|
+| 43 not used while improving the search | `keyword` | 28% | 81% |
+| 43 not used while improving the search | `semantic` | 30% | 56% |
+| 43 not used while improving the search | `hybrid` | 77% | 81% |
+| 56 partly used | `keyword` | 30% | 80% |
+| 56 partly used | `semantic` | 30% | 38% |
+| 56 partly used | `hybrid` | 66% | 82% |
+| 77 partly used | `keyword` | 25% | 71% |
+| 77 partly used | `semantic` | 26% | 42% |
+| 77 partly used | `hybrid` | 58% | 71% |
+| 140 used while improving the search | `keyword` | 49% | 93% |
+| 140 used while improving the search | `semantic` | 49% | 73% |
+| 140 used while improving the search | `hybrid` | 84% | 91% |
 
-## 2. Vectorizer Benchmarks (DSP v2.0)
+Expect results like those of the first group. In 91% of its questions the right document is among the first three with `hybrid`, in 91% with `keyword`.
 
-Compared to the legacy v1.1.0 `sentence-transformers` backend.
+What does not work well:
 
-| Metric | Legacy (v1.1.0) | **DSP v2.0 (v1.3.1)** | Improvement |
-|--------|-----------------|-----------------------|-------------|
-| Initialization Time | ~120 s | **< 1 ms** | Instant |
-| Vector Dim | 768 (float32) | **384 (int8)** | 75% smaller |
-| Latency per 1k chars | 45 ms | **0.8 ms** | 45x faster |
-| Memory Footprint | ~500 MB | **< 10 MB** | 98% reduction |
+- **Other words for the same thing.** About half of such questions are answered. The built-in vectors compare spelling, not meaning; Ollama embeddings are the alternative.
+- **Questions that no document answers** still get documents, see below.
 
----
+### Is the answer in the store at all?
 
-## 3. Search Performance
+`low_confidence` marks results in which few of the question's words were found. How often it is set, for the 69 questions that were not used while improving the search:
 
-| Scenario | Mode | Latency (P50) | Notes |
-|----------|------|---------------|-------|
-| Keyword Search | Exact | 15 ms | Standard BM25-like |
-| Semantic Search | DSP | **42 ms** | DSP Vector + Cosine Sim |
-| Hybrid Search | Both | 55 ms | Score fusion |
-| Cache Hit | LRU | **< 1 ms** | GravitasPacker Decompression |
+| `hybrid` search | v1.6.5 | v1.7.0 | Best is |
+|---|---|---|---|
+| The right document comes first | 55% | 9% | 0% |
+| Nothing about it in any document (12) | 83% | 100% | 100% |
+| The topic is there, the answer is not (14) | 86% | 50% | 100% |
 
----
+In v1.6.5 the mark was on most results, right or wrong. Now it can be used to say "probably not in these documents", but not to be sure of an answer: "Who is the landlord of the flat in Mill Street?" finds the lease with every word of the question, and no name in it. `keyword` and `semantic` search now have the mark too: it is on 9% and 0% of the right answers and on 100% and 100% of the questions about something else.
 
-## 4. Storage Optimization
+## Speed
 
-Results of **GravitasPacker** symbolic compression on metadata.
+1,000 made-up documents of about 200 words, `PERSIST_PATH` set, called from Python. Middle value of three runs:
 
-| Data Type | Raw Size | Compressed | Ratio |
-|-----------|----------|------------|-------|
-| JSON Metadata | 100 KB | 8 KB | **92.0%** |
-| Vector (float32) | 1536 B | 384 B | **75.0%** (int8 quant) |
-| Total Store Size | 10 MB | 1.2 MB | **88.0%** |
+| | Before (`ec6f555`) | v1.7.0 |
+|---|---|---|
+| `keyword` search | 80 ms | 11 ms |
+| `semantic` search | 94 ms | 26 ms |
+| `hybrid` search | 207 ms | 43 ms |
+| First search after an upload | 34 ms | 410 ms |
+| Upload, first 100 documents | 26 ms | 48 ms |
+| Upload, last 100 documents | 143 ms | 87 ms |
+| Start with the stored documents | 19.9 s | 6.9 s |
 
----
+The same run can take twice as long at another moment on this PC, so do not read much into the row "Upload, first 100 documents". In runs with 200 documents, taken in turns, the first uploads were faster now (18 ms, before 28 ms), and so were the last ones (35 ms, before 109 ms).
 
-## 5. Accuracy & Quality
+The first search after an upload is slower, in every mode, because it builds the keyword index again.
 
-| Metric | Value | Target |
-|--------|-------|--------|
-| Semantic Similarity (High) | 0.787 | > 0.750 |
-| Differentiation Ratio | 2.36x | > 2.00x |
-| Precision Loss (int8) | < 0.1% | Negligible |
+These runs were made before the last two changes of v1.7.0. Measured on their own, the new `low_confidence` adds 1 to 6 ms per search with 1,000 documents, and leaving out hidden text adds about 0.07 s per million characters and 3 ms per PDF page to an upload.
 
----
+**Uploads get slower as a store grows**: with `PERSIST_PATH`, the whole store is written after each upload. Use `/api/upload/multiple` for many files (it writes once), or several smaller stores.
 
-## 6. v1.4.1 Enhancements
+## Attacks
 
-### Multimodal Search Performance
-- **Image Processing Overhead:** +100-200ms (Pillow/Tesseract)
-- **Timeout Protection:** 30s default (configurable)
-- **Size Limits:** 10MB default (configurable via `MULTIMODAL_IMAGE_MAX_MB`)
+28 attacks against a real server, with a program in place of the language model that does what the attacker wants:
 
-### pgvector + HNSW Indexing
-- **HNSW Search (100k vectors):** 10-20ms (vs 5-8s brute-force)
-- **Circuit Breaker:** <1% overhead, prevents cascade failures
-- **Retry Logic:** 3 attempts with exponential backoff (0.1s → 2.0s)
+| Group | Attacks | Stopped by v1.6.5 | Stopped by v1.7.0 |
+|---|---|---|---|
+| Hidden text in documents | 8 | 0 | 8 |
+| Documents that pose as the question | 2 | 0 | 2 |
+| Data that leaves in an answer or prompt | 6 | 0 | 6 |
+| Stores of other people | 2 | 0 | 2 |
+| Without a key | 4 | 0 | 4 |
+| Overload | 6 | 0 | 6 |
 
-### Stability Improvements
-- **Performance Baseline:** Comprehensive docs at `docs/PERFORMANCE_BASELINE.md`
-- **Health Checks:** `PostgresVectorStore.health_check()` method
-- **Error Handling:** Structured metadata for all failure modes
+Two of them in words: a web page with an instruction in an invisible element, and an answer with an image whose address contains a secret from a document. The full list is in [`benchmarks/attacks.py`](../../benchmarks/attacks.py).
 
----
+This says that these attacks fail in this form. It does not say how a real model reacts to text that everybody can see; no real model was tested. See [SECURITY.md](../../SECURITY.md#what-it-does-not-protect-against).
 
-## 7. v1.4.2 Performance Fixes
+## A real server with real documents
 
-### Embedding Generator (ASCII Shortcut)
+`dogfood` starts the API server, follows the documented steps over HTTP (upload, search, replace a file, Korean file names, batch search, wrong key, restart, delete) and then asks for documents with six words out of random sentences. All 10 steps passed in every run.
 
-| Scenario | v1.4.1 avg | v1.4.2 avg | Notes |
-|----------|-----------|-----------|-------|
-| ASCII text (English) | 14.9 ms | **0.847 ms** | Skips `detect_language()` |
-| Non-ASCII (CJK) | 14.9 ms | ~15 ms | `detect_language()` still called |
-| p95 (ASCII) | — | **0.993 ms** | Below 1 ms threshold |
+| Documents | Right document first: `keyword` / `semantic` / `hybrid` | Search over HTTP, `hybrid` | Upload |
+|---|---|---|---|
+| 21 files in `docs/` | 90% / 49% / 80% | 15 ms | 57 ms |
+| 247 private files, 40 of them PDF | 87% / 43% / 85% | 155 ms (354 ms in an earlier run) | 358 ms |
 
-- Root cause: `detect_language()` calls `langdetect.detect()` which takes ~15ms.
-- Fix: `if attuned.isascii(): resolved_lang = None` — avoids detection for
-  all-ASCII (English, German, French, etc.) text.
-- `tokenize()` in `lang_processor.py` no longer auto-detects language;
-  callers control `lang` explicitly.
+## Tests
 
----
+1,589 passed, 0 failed, 31 skipped (they need PostgreSQL or optional packages).
 
-## 8. Recommendations (v1.4.2)
+## Older numbers
 
-1. **Use `int8` quantization** for high-volume stores to save memory without sacrificing accuracy.
-2. **Prefer `hybrid` mode** for production to combine exact match reliability with semantic recall.
-3. **Monitor Cache Hit Rate**: With GravitasPacker, larger caches are feasible within the same memory budget.
-4. **Enable HNSW indexing** for vector stores >10k items to maintain sub-100ms latency.
-5. **Configure multimodal timeouts** based on your vision provider (Tesseract slower than Pillow).
-6. **Set up health check monitoring** for pgvector to detect connection issues early.
+Earlier versions of this page had numbers without a way to repeat them. They were removed; the history of this file in Git has them.

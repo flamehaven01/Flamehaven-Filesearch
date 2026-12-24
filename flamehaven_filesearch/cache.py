@@ -7,6 +7,7 @@ Phase 3: Integrated with GravitasPacker for 70-90% metadata compression.
 """
 
 import hashlib
+import json
 import logging
 from abc import ABC, abstractmethod
 from typing import Any, Dict, Optional
@@ -99,7 +100,8 @@ class SearchResultCache(AbstractSearchCache):
             if kwargs[k] is not None:
                 key_parts.append(f"{k}={kwargs[k]}")
 
-        key_string = "|".join(str(p) for p in key_parts)
+        # JSON keeps the parts apart: ["a|b", "c"] is not ["a", "b|c"]
+        key_string = json.dumps([str(p) for p in key_parts])
 
         # Hash to fixed-length key
         return hashlib.sha256(key_string.encode()).hexdigest()
@@ -197,6 +199,7 @@ class SearchResultCache(AbstractSearchCache):
             "current_size": len(self.cache),
             "max_size": self.maxsize,
             "ttl_seconds": self.ttl,
+            "backend": "memory",
         }
 
     def reset_stats(self):
@@ -336,6 +339,7 @@ class FileMetadataCache:
 
 # Global cache instances (initialized on first import)
 _search_cache: Optional[SearchResultCache] = None
+_registered_cache: Optional[AbstractSearchCache] = None  # the API server's cache
 _file_cache: Optional[FileMetadataCache] = None
 
 
@@ -376,12 +380,19 @@ def get_file_cache(maxsize: int = 500) -> FileMetadataCache:
     return _file_cache
 
 
+def register_search_cache(cache: Optional[AbstractSearchCache]) -> None:
+    """Make the API server's cache the one that is reset and reported below."""
+    global _registered_cache
+    _registered_cache = cache
+
+
 def reset_all_caches():
     """Reset all global caches"""
 
-    if _search_cache:
-        _search_cache.invalidate()
-        _search_cache.reset_stats()
+    for cache in (_registered_cache, _search_cache):
+        if cache:
+            cache.invalidate()
+            cache.reset_stats()
 
     if _file_cache:
         _file_cache.invalidate()
@@ -398,8 +409,9 @@ def get_all_cache_stats() -> Dict[str, Any]:
     """
     stats = {}
 
-    if _search_cache:
-        stats["search_cache"] = _search_cache.get_stats()
+    search_cache = _registered_cache or _search_cache
+    if search_cache:
+        stats["search_cache"] = search_cache.get_stats()
 
     if _file_cache:
         stats["file_cache"] = _file_cache.get_stats()

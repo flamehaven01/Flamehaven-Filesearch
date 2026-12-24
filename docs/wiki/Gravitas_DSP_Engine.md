@@ -1,6 +1,6 @@
 # Gravitas DSP Engine (v2.0)
 
-The **Gravitas Deterministic Semantic Projection (DSP)** engine is the heart of Flamehaven-Filesearch's semantic capabilities. It provides high-quality vector embeddings without the overhead of heavy Machine Learning libraries.
+The **Gravitas Deterministic Semantic Projection (DSP)** engine makes the built-in vectors: hashes of words and parts of words. They find similar spelling, not similar meaning. For meaning, use Ollama embeddings (`EMBEDDING_PROVIDER=ollama`).
 
 ---
 
@@ -46,7 +46,7 @@ Chronos-Grid stores vectors as **int8** by default (`enable_vector_quantization`
 Chronos-Grid is the in-memory index for DSP vectors:
 
 - **Storage**: Vectors live in memory only. With `PERSIST_PATH` set, documents are saved as JSON and their vectors are generated again on startup.
-- **PostgreSQL**: With `VECTOR_BACKEND=postgres`, vectors are also written to the database and are not regenerated on startup.
+- **PostgreSQL**: With `VECTOR_BACKEND=postgres`, vectors are also written to the database and semantic search uses them there. The vectors in memory are generated again on startup.
 
 ---
 
@@ -70,6 +70,6 @@ vector = gen.generate("SR9 resonance and DI2 capsule integrity check")
 |---------|------------------|----------------------|
 | Memory | 500MB - 2GB | **< 10MB** |
 | GPU Required | Recommended | **No** |
-| Latency | ~50ms / doc | **< 1ms / doc** |
-| Typo Resilience | Moderate | **High (N-gram based)** |
-| Accuracy | State-of-the-Art | **Strong (Standard Search)** |
+| Latency | ~50ms / doc | a few ms per 512 characters (one Windows PC) |
+| Typing errors | Depends on the model | Found through shared parts of words |
+| Finds other words for the same thing | Yes | **No** ([measured](Benchmarks.md#accuracy)) |

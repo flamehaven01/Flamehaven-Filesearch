@@ -14,10 +14,16 @@ from .engine.hybrid_search import BM25, reciprocal_rank_fusion
 from .engine.quality_gate import (
     SearchQualityGate,
     SearchMetaLearner,
-    compute_search_confidence,
+    word_coverage,
 )
+from .guard import AnswerFilter, build_prompt
 
 logger = logging.getLogger(__name__)
+_PROMPT_CHARS_PER_DOC = 1200
+# Hybrid search: the vectors are hashes of words and parts of words. With the same
+# weight as BM25 they put the right document first less often than BM25 alone, see
+# docs/wiki/Benchmarks.md
+_VECTOR_WEIGHT = 0.3
 _LEXICAL_TOKEN_RE = re.compile(r"[a-z0-9\uac00-\ud7a3]+")
 
 
@@ -35,10 +41,15 @@ class LocalSearchMixin:
             if self._metadata_store
             else self._local_store_docs.get(store_name, [])
         )
-        for doc in docs:
-            if doc.get("uri") == uri:
-                return doc
-        return (self._atom_store_docs.get(store_name) or {}).get(uri)
+        atom = (self._atom_store_docs.get(store_name) or {}).get(uri)
+        if atom:
+            return atom
+        position = self._doc_positions.get(store_name, {}).get(uri, len(docs))
+        if position < len(docs) and docs[position].get("uri") == uri:
+            return docs[position]
+        positions = {doc.get("uri"): i for i, doc in enumerate(docs)}
+        self._doc_positions[store_name] = positions
+        return docs[positions[uri]] if uri in positions else None
 
     def _rebuild_bm25(self, store_name: str) -> None:
         """Rebuild BM25 corpus from main docs + chunk atoms (lazy)."""
@@ -49,9 +60,17 @@ class LocalSearchMixin:
         )
         atoms = list((self._atom_store_docs.get(store_name) or {}).values())
         all_docs = docs + atoms
+        known = self._bm25_counts.get(store_name, {})
+        counts = {}
+        for doc in all_docs:
+            uri = doc.get("uri", "")
+            seen_doc, terms = known.get(uri, (None, None))
+            if seen_doc is not doc:
+                terms = BM25.count_terms(self._build_bm25_corpus_text(doc))
+            counts[uri] = (doc, terms)
+        self._bm25_counts[store_name] = counts
         bm25 = BM25()
-        corpus = [self._build_bm25_corpus_text(d) for d in all_docs]
-        bm25.fit(corpus)
+        bm25.fit_counts([counts[d.get("uri", "")][1] for d in all_docs])
         self._bm25_indices[store_name] = (bm25, [d.get("uri", "") for d in all_docs])
         self._bm25_dirty.discard(store_name)
 
@@ -245,6 +264,15 @@ class LocalSearchMixin:
             score = max(score, 3.5)
         return score
 
+    def _names_text(self, doc: Dict[str, Any]) -> str:
+        """Lower-case title, path and aliases: a cheap test before exact scoring."""
+        obsidian = self._doc_metadata(doc).get("obsidian") or {}
+        aliases = obsidian.get("aliases") if isinstance(obsidian, dict) else []
+        names = [self._doc_title(doc), self._doc_uri_path(doc)]
+        if isinstance(aliases, list):
+            names.extend(str(alias) for alias in aliases)
+        return " ".join(names).lower()
+
     def _title_match_score(self, doc: Dict[str, Any], query: str) -> float:
         query_text = (query or "").strip().lower()
         normalized_query = self._normalize_lookup_text(query_text)
@@ -358,7 +386,10 @@ class LocalSearchMixin:
         cluster_scores: Dict[str, float] = {}
         cluster_arbitration: Dict[str, Tuple[float, int, int, int, int, int]] = {}
         cluster_docs: Dict[str, List[Dict[str, Any]]] = {}
+        first_term = (self._query_terms(query) or [""])[0]
         for doc in docs:
+            if first_term not in self._names_text(doc):
+                continue  # its title match score is 0
             cluster = self._document_cluster_key(doc)
             if not cluster:
                 continue
@@ -490,6 +521,12 @@ class LocalSearchMixin:
         scored: List[Tuple[float, Dict[str, Any]]] = []
         query_terms = self._query_terms(query)
         for doc in docs:
+            names = " ".join([self._names_text(doc), *self._doc_headings(doc)]).lower()
+            start = self._doc_content(doc)[:2000].lower()
+            if not any(term in names for term in query_terms) and not all(
+                term in start for term in query_terms
+            ):
+                continue  # all scores below are 0
             prefix_score = max(
                 self._match_phrase_prefix_score(self._doc_title(doc), query_terms),
                 self._match_phrase_prefix_score(
@@ -590,33 +627,18 @@ class LocalSearchMixin:
             parts.append(contextual)
         return "\n".join(part for part in parts if part).strip()
 
-    def _normalize_rrf_score(
-        self,
-        fused: List[Dict[str, Any]],
-        *,
-        rrf_k: int = 60,
-        ranked_lists: int = 2,
-    ) -> float:
-        """Scale top RRF score into [0, 1] using the theoretical rank-1 maximum."""
-        if not fused:
-            return 0.0
-        top_rrf = float(fused[0].get("rrf_score") or 0.0)
-        max_rrf = sum(1.0 / (rrf_k + 1) for _ in range(max(1, ranked_lists)))
-        if max_rrf <= 0:
-            return 0.0
-        return max(0.0, min(1.0, top_rrf / max_rrf))
-
     def _resolve_semantic_docs(
         self,
         store_name: str,
         semantic_results: List,
         *,
         limit: Optional[int] = None,
+        query: str = "",
     ) -> List[Dict[str, Any]]:
         """Resolve semantic hits from ChronosGrid to stored docs/atoms."""
         resolved: List[Dict[str, Any]] = []
         max_items = limit if limit is not None else len(semantic_results)
-        ranked_entries = self._collect_sem_ranked(store_name, semantic_results)
+        ranked_entries = self._collect_sem_ranked(store_name, semantic_results, query)
         for entry in ranked_entries[:max_items]:
             uri = entry.get("id")
             doc = self._get_doc_by_uri(store_name, uri) if uri else None
@@ -625,11 +647,10 @@ class LocalSearchMixin:
         return self._dedupe_doc_clusters(resolved, max_per_cluster=2)
 
     def _collect_sem_ranked(
-        self, store_name: str, semantic_results: List
+        self, store_name: str, semantic_results: List, query: str = ""
     ) -> List[Dict[str, Any]]:
         """Return semantic-scored {id, score} list from ChronosGrid results."""
         ranked = []
-        query = getattr(self, "_active_query_for_semantic_rerank", "")
         for entry in semantic_results or []:
             if not (isinstance(entry, tuple) and entry):
                 continue
@@ -702,12 +723,8 @@ class LocalSearchMixin:
 
     def _run_hybrid_rerank(
         self, store_name: str, query: str, semantic_results: List
-    ) -> Tuple[List[Dict[str, Any]], float]:
-        """BM25 + ChronosGrid semantic -> RRF -> resolved docs + confidence score.
-
-        Returns:
-            (resolved_docs, confidence) where confidence is rank-divergence-gated [0, 1].
-        """
+    ) -> List[Dict[str, Any]]:
+        """BM25 + ChronosGrid semantic -> RRF -> resolved docs."""
         if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
             self._rebuild_bm25(store_name)
 
@@ -717,28 +734,50 @@ class LocalSearchMixin:
         bm25_top_k = max(1, int(self.config.max_sources * 2 * bm25_multiplier))
 
         bm25_ranked = self._collect_bm25_ranked(store_name, query, bm25_top_k)
-        self._active_query_for_semantic_rerank = query
-        sem_ranked = self._collect_sem_ranked(store_name, semantic_results)
-        self._active_query_for_semantic_rerank = ""
+        sem_ranked = self._collect_sem_ranked(store_name, semantic_results, query)
 
         fused = reciprocal_rank_fusion(
-            [sem_ranked, bm25_ranked], k=60, top_k=self.config.max_sources
+            [sem_ranked, bm25_ranked],
+            k=60,
+            top_k=self.config.max_sources,
+            weights=[_VECTOR_WEIGHT, 1.0],
         )
         fused = self._cluster_ranked_entries(store_name, fused, max_per_cluster=2)
 
-        bm25_uri_set = {
-            uri for uri in (self._canonical_uri(r["id"]) for r in bm25_ranked) if uri
-        }
-        sem_uri_set = {
-            uri for uri in (self._canonical_uri(r["id"]) for r in sem_ranked) if uri
-        }
-        raw_score = self._normalize_rrf_score(fused)
-        confidence = compute_search_confidence(raw_score, bm25_uri_set, sem_uri_set)
-
         resolved = self._resolve_fused_docs(store_name, fused)
         resolved = self._apply_exact_file_post_filter(resolved, query)
-        resolved = self._dedupe_doc_clusters(resolved, max_per_cluster=2)
-        return resolved, confidence
+        return self._dedupe_doc_clusters(resolved, max_per_cluster=2)
+
+    def _confidence(
+        self, store_name: str, docs: List[Dict[str, Any]], query: str, original: str
+    ) -> float:
+        """How much of the question the best part of the first document covers.
+
+        `query` is corrected and may have synonyms added, `original` is as typed.
+        """
+        if not docs:
+            return 0.0
+        if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
+            self._rebuild_bm25(store_name)
+        uri = self._canonical_uri(docs[0]["uri"])
+        counts = self._bm25_counts[store_name]
+        parts = [terms for u, (_, terms) in counts.items() if u.startswith(f"{uri}#")]
+        if not parts and uri in counts:
+            parts = [counts[uri][1]]
+        index, _ = self._bm25_indices[store_name]
+        return max(word_coverage(q, parts, index) for q in (query, original))
+
+    def _keyword_ranked_docs(self, store_name: str, query: str) -> List[Dict[str, Any]]:
+        """Best passage of each document that has words of the query, best first."""
+        if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
+            self._rebuild_bm25(store_name)
+        # a long document can fill many of the first places with its passages
+        ranked = self._collect_bm25_ranked(
+            store_name, query, self.config.max_sources * 10
+        )
+        return self._dedupe_doc_clusters(
+            self._resolve_fused_docs(store_name, ranked), max_per_cluster=1
+        )[: self.config.max_sources]
 
     # ------------------------------------------------------------------
     # _local_search helpers (P4)
@@ -843,7 +882,7 @@ class LocalSearchMixin:
                 "answer": answer,
                 "sources": sources,
                 "search_confidence": exact_confidence,
-                "confidence_method": "rank_divergence",
+                "confidence_method": "word_coverage",
                 "exact_note_match": True,
                 **base,
             }
@@ -852,32 +891,34 @@ class LocalSearchMixin:
 
         # Hybrid: BM25 + semantic RRF with quality gate
         if search_mode == "hybrid" and semantic_results:
-            fused_docs, confidence = self._run_hybrid_rerank(
-                store_name, query, semantic_results
-            )
-            used_exact_note = False
             if exact_note:
-                exact_docs, exact_confidence = exact_note
-                if exact_confidence > confidence:
-                    fused_docs = exact_docs
-                    confidence = exact_confidence
-                    used_exact_note = True
+                fused_docs, confidence = exact_note
+            else:
+                fused_docs = self._run_hybrid_rerank(
+                    store_name, query, semantic_results
+                )
+                confidence = self._confidence(
+                    store_name, fused_docs, query, exact_note_query
+                )
             verdict = quality_gate.evaluate(confidence)
-            backstop_docs = self._lexical_backstop_docs(
-                store_name,
-                query,
-                docs,
-                limit=self.config.max_sources,
+            backstop_docs = (
+                self._lexical_backstop_docs(
+                    store_name, query, docs, limit=self.config.max_sources
+                )
+                if verdict == "INHIBIT"
+                else []
             )
 
             if fused_docs:
                 answer_docs = fused_docs
                 sources_docs = fused_docs[: self.config.max_sources]
-                if verdict == "INHIBIT" and backstop_docs:
+                if backstop_docs:
                     answer_docs = backstop_docs
                     sources_docs = backstop_docs[: self.config.max_sources]
-                    if exact_note and backstop_docs == exact_note[0]:
-                        used_exact_note = True
+                    confidence = self._confidence(
+                        store_name, backstop_docs, query, exact_note_query
+                    )
+                    verdict = quality_gate.evaluate(confidence)
                 sources = [{"title": d["title"], "uri": d["uri"]} for d in sources_docs]
                 if verdict == "FORGE":
                     sources = self._forge_augment_sources(sources, docs, query)
@@ -897,29 +938,37 @@ class LocalSearchMixin:
                     "answer": answer,
                     "sources": sources,
                     "search_confidence": confidence,
-                    "confidence_method": "rank_divergence",
+                    "confidence_method": "word_coverage",
                     "semantic_results": semantic_results,
                     **base,
                 }
-                if exact_note and sources_docs:
-                    exact_cluster = self._document_cluster_key(exact_note[0][0])
-                    source_cluster = self._document_cluster_key(sources_docs[0])
-                    if source_cluster and source_cluster == exact_cluster:
-                        used_exact_note = True
-                if used_exact_note:
+                if exact_note:
                     result["exact_note_match"] = True
                 if verdict == "INHIBIT":
                     result["low_confidence"] = True
                 return result
 
-        # Keyword match
+        by_vector = search_mode in ("semantic", "multimodal") and semantic_results
         matches: List[Tuple[Dict, str]] = []
-        for doc in docs:
-            snippet = self._build_snippet(doc["content"], query)
-            if snippet:
-                matches.append((doc, snippet))
+        if not by_vector:
+            # Whole words, ranked; then parts of words to fill up
+            for passage in self._keyword_ranked_docs(store_name, query):
+                uri = self._canonical_uri(passage["uri"])
+                doc = self._get_doc_by_uri(store_name, uri) or passage
+                matches.append((doc, self._build_semantic_excerpt(passage, query)))
+            found = {doc["uri"] for doc, _ in matches}
+            for doc in docs:
+                if len(matches) >= self.config.max_sources:
+                    break
+                snippet = self._build_snippet(doc["content"], query)
+                if snippet and doc["uri"] not in found:
+                    matches.append((doc, snippet))
 
-        if not matches:
+        if by_vector:
+            answer, sources = self._fallback_sources(
+                store_name, query, search_mode, semantic_results
+            )
+        elif not matches:
             backstop_docs = self._lexical_backstop_docs(
                 store_name,
                 query,
@@ -940,24 +989,31 @@ class LocalSearchMixin:
                     {"title": doc["title"], "uri": doc["uri"]}
                     for doc in backstop_docs[: self.config.max_sources]
                 ]
-                confidence = (
-                    exact_note[1]
-                    if exact_note
-                    else (0.5 if search_mode == "keyword" else 0.45)
-                )
             else:
                 answer, sources = self._fallback_sources(
-                    store_name, query, search_mode, semantic_results, docs
+                    store_name, query, search_mode, semantic_results
                 )
-                confidence = 0.3
         else:
             sources = [
                 {"title": doc["title"], "uri": doc["uri"]}
                 for doc, _ in matches[: self.config.max_sources]
             ]
             answer = " ".join(snippet for _, snippet in matches[:5])
-            confidence = 0.7
 
+        first = self._canonical_uri(sources[0]["uri"]) if sources else ""
+        exact_first = bool(
+            exact_note and first == self._canonical_uri(exact_note[0][0]["uri"])
+        )
+        confidence_method = "word_coverage"
+        if search_mode == "multimodal" and semantic_results:
+            # The question is mostly a picture: similarity of the best hit
+            confidence = max(0.0, min(1.0, float(semantic_results[0][1])))
+            confidence_method = "vector_similarity"
+        elif exact_note and exact_first:
+            confidence = exact_note[1]
+        else:
+            confidence = self._confidence(store_name, sources, query, exact_note_query)
+        unsure = quality_gate.evaluate(confidence) == "INHIBIT"
         meta_learner.record(store_name, search_mode, confidence)
         self._run_meta_adapt(store_name, meta_learner)
 
@@ -966,11 +1022,13 @@ class LocalSearchMixin:
             "answer": answer,
             "sources": sources,
             "search_confidence": confidence,
-            "confidence_method": "rank_divergence",
+            "confidence_method": confidence_method,
             **base,
         }
-        if exact_note and confidence >= 0.8:
+        if exact_first:
             result["exact_note_match"] = True
+        if unsure and confidence_method == "word_coverage":
+            result["low_confidence"] = True
         if search_mode in ["semantic", "hybrid", "multimodal"]:
             result["semantic_results"] = semantic_results or []
         return result
@@ -1011,6 +1069,7 @@ class LocalSearchMixin:
             store_name,
             semantic_results,
             limit=self.config.max_sources * 2,
+            query=query,
         )
         resolved = self._apply_exact_file_post_filter(resolved, query)
         resolved = self._dedupe_doc_clusters(resolved, max_per_cluster=2)
@@ -1034,19 +1093,15 @@ class LocalSearchMixin:
         query: str,
         search_mode: str,
         semantic_results: Optional[List],
-        docs: List[Dict[str, Any]],
     ) -> Tuple[str, List[Dict[str, Any]]]:
-        """Produce sources/answer when keyword match fails."""
+        """Produce sources/answer from the vector hits, if there are any."""
         if search_mode in ("semantic", "multimodal") and semantic_results:
             resolved = self._resolve_semantic_sources(
                 store_name, query, search_mode, semantic_results
             )
             if resolved:
                 return resolved
-        return "No matching content found in stored files.", [
-            {"title": doc["title"], "uri": doc["uri"]}
-            for doc in docs[: self.config.max_sources]
-        ]
+        return "No matching content found in stored files.", []
 
     def _build_snippet(self, content: str, query: str) -> str:
         """Return a 300-char snippet around the first query term match.
@@ -1082,30 +1137,38 @@ class LocalSearchMixin:
             content = self._contextual_doc_text(
                 doc,
                 include_context=True,
-                max_chars=1200,
+                max_chars=_PROMPT_CHARS_PER_DOC,
             )
             if content:
-                parts.append(f"[{doc.get('title', 'document')}]\n{content}")
-        if parts:
-            ctx = "\n\n".join(parts)
-            return (
-                f"Answer the question using only the context below.\n\n"
-                f"Context:\n{ctx}\n\n"
-                f"Question: {query}\nAnswer:"
-            )
-        return query
+                parts.append((str(doc.get("title") or "document"), content))
+        return build_prompt(query, parts) if parts else query
 
-    def _provider_search(
-        self,
-        query: str,
-        store_name: str,
-        max_tokens: int,
-        temperature: float,
-        search_mode: str,
-        intent: Any,
+    def _best_passage(
+        self, store_name: str, doc: Dict[str, Any], query: str
     ) -> Dict[str, Any]:
-        """Local semantic retrieval + external LLM (non-Gemini providers)."""
-        refined = intent.refined_query if intent else query
+        """The chunk with most of the query's words, if doc is too long to quote."""
+        prefix = f"{doc.get('uri')}#"
+        if len(self._doc_content(doc)) <= _PROMPT_CHARS_PER_DOC:
+            return doc
+        terms = self._query_terms(query)
+        atoms = self._atom_store_docs.get(store_name) or {}
+        return max(
+            (atom for uri, atom in atoms.items() if uri.startswith(prefix)),
+            key=lambda atom: self._lexical_token_hits(self._doc_content(atom), terms),
+            default=doc,
+        )
+
+    def _retrieve_for_prompt(
+        self,
+        store_name: str,
+        refined: str,
+        intent: Any,
+        search_mode: str,
+        semantic_results: List,
+    ) -> Tuple[List[Dict[str, Any]], float, bool]:
+        """
+        Documents to answer from: (docs, confidence, whether a title matched).
+        """
         docs = (
             self._metadata_store.get_docs(store_name)
             if self._metadata_store
@@ -1118,22 +1181,21 @@ class LocalSearchMixin:
             exact_note_query,
             max_per_cluster=self.config.max_sources,
         )
-        q_vec = self.embedding_generator.generate(refined)
-        sem_hits = self.chronos_grid.seek_vector_resonance(
-            q_vec, top_k=self.config.max_sources
-        )
-        relevant_docs = self._resolve_semantic_docs(
-            store_name,
-            sem_hits,
-            limit=self.config.max_sources,
-        )
-        # Track retrieval path for confidence scoring (P1 fix for provider RAG)
-        retrieval_path = "semantic" if relevant_docs else "none"
-        used_exact_note = False
+        if search_mode == "hybrid":
+            relevant_docs = self._run_hybrid_rerank(
+                store_name, refined, semantic_results
+            )
+        elif search_mode == "semantic":
+            relevant_docs = self._resolve_semantic_docs(
+                store_name,
+                semantic_results,
+                limit=self.config.max_sources,
+                query=refined,
+            )
+        else:
+            relevant_docs = self._keyword_ranked_docs(store_name, refined)
         if exact_note:
             relevant_docs = exact_note[0]
-            retrieval_path = "exact_note"
-            used_exact_note = True
         relevant_docs = self._apply_exact_file_post_filter(relevant_docs, refined)
         relevant_docs = self._dedupe_doc_clusters(relevant_docs, max_per_cluster=2)
         if not relevant_docs:
@@ -1143,8 +1205,6 @@ class LocalSearchMixin:
                 for d in docs
                 if needle in self._contextual_doc_text(d, include_context=True).lower()
             ][: self.config.max_sources]
-            if relevant_docs:
-                retrieval_path = "substring"
         if not relevant_docs:
             relevant_docs = self._lexical_backstop_docs(
                 store_name,
@@ -1152,31 +1212,56 @@ class LocalSearchMixin:
                 docs,
                 limit=self.config.max_sources,
             )
-            if relevant_docs:
-                retrieval_path = "lexical_backstop"
 
-        # Confidence signal so REST clients can gate on provider-RAG quality
-        if used_exact_note and exact_note:
-            search_confidence = exact_note[1]
-        elif retrieval_path == "semantic":
-            search_confidence = 0.7
-        elif retrieval_path == "substring":
-            search_confidence = 0.55
-        elif retrieval_path == "lexical_backstop":
-            search_confidence = 0.45
-        else:
-            search_confidence = 0.3
+        search_confidence = (
+            exact_note[1]
+            if exact_note
+            else self._confidence(store_name, relevant_docs, refined, exact_note_query)
+        )
 
-        prompt = self._build_rag_prompt(refined, relevant_docs)
+        passages: List[Dict[str, Any]] = []
+        for doc in relevant_docs[: self.config.max_sources]:
+            passage = self._best_passage(store_name, doc, refined)
+            if passage not in passages:
+                passages.append(passage)
+        return passages, search_confidence, bool(exact_note)
+
+    def _provider_search(
+        self,
+        query: str,
+        store_name: str,
+        max_tokens: int,
+        temperature: float,
+        search_mode: str,
+        intent: Any,
+        semantic_results: List,
+    ) -> Dict[str, Any]:
+        """Local retrieval + external LLM (non-Gemini providers)."""
+        refined = intent.refined_query if intent else query
+        with self._index_lock:  # not held while the model answers
+            relevant_docs, search_confidence, used_exact_note = (
+                self._retrieve_for_prompt(
+                    store_name, refined, intent, search_mode, semantic_results
+                )
+            )
+        prompt = self._build_rag_prompt(query, relevant_docs)
         assert self._llm_provider is not None
         answer = self._llm_provider.generate(prompt, max_tokens, temperature)
+        if not answer:
+            return {
+                "status": "error",
+                "message": f"{self._llm_provider.provider_name} gave no answer "
+                "(the server log has the reason)",
+                "provider_failed": True,
+            }
+        answer = AnswerFilter([prompt]).whole(answer)
         sources = [
             {"title": d.get("title", ""), "uri": d.get("uri", "")}
             for d in relevant_docs[: self.config.max_sources]
         ]
         result = {
             "status": "success",
-            "answer": answer or "No relevant content found.",
+            "answer": answer,
             "sources": sources,
             "model": self._llm_provider.provider_name,
             "query": query,
@@ -1188,11 +1273,11 @@ class LocalSearchMixin:
             ),
             "store": store_name,
             "search_mode": search_mode,
-            "search_confidence": round(search_confidence, 4),
-            "confidence_method": "path_heuristic",
+            "search_confidence": search_confidence,
+            "confidence_method": "word_coverage",
         }
         if used_exact_note:
             result["exact_note_match"] = True
-        if search_confidence <= 0.45:
+        if self._quality_gate.evaluate(search_confidence) == "INHIBIT":
             result["low_confidence"] = True
         return result

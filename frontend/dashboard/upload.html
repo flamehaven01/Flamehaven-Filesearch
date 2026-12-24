@@ -42,6 +42,10 @@
     .file-item { transition: background 0.15s; }
     .file-item:hover { background: rgba(50,77,103,0.3); }
   </style>
+  <script>
+    // Names of stores, files and keys come from users: escape before innerHTML.
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  </script>
 </head>
 <body class="bg-background-dark font-display text-text-main-dark">
 
@@ -57,7 +61,7 @@
           </div>
           <div class="flex flex-col">
             <span class="text-text-main-dark text-base font-bold">Filesearch Ops</span>
-            <span class="text-text-secondary-dark text-xs">v1.6.5</span>
+            <span class="text-text-secondary-dark text-xs">v1.7.0</span>
           </div>
         </div>
         <nav class="flex flex-col gap-1 mt-2">
@@ -196,13 +200,13 @@
           document.getElementById("api-dot").className = `pulse-dot h-2 w-2 rounded-full ${online ? "bg-success" : "bg-error"}`;
           document.getElementById("api-status-text").textContent = online ? "API Online" : "API Offline";
           if (online) {
-            const mResp = await fetch("/api/metrics").catch(() => null);
+            const mResp = await fetch("/api/metrics", { headers: localStorage.getItem(TOKEN_KEY) ? { Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY)}` } : {} }).catch(() => null);
             if (mResp && mResp.ok) {
               const m = await mResp.json();
               const stores = Array.isArray(m.stores) ? m.stores : Object.keys(m.stores || {});
               const dl = document.getElementById("store-suggestions");
               if (dl && stores.length > 0) {
-                dl.innerHTML = stores.map(s => `<option value="${s}">`).join("");
+                dl.innerHTML = stores.map(s => `<option value="${esc(s)}">`).join("");
               }
             }
           }
@@ -247,7 +251,7 @@
             <div class="flex items-center gap-2.5 min-w-0">
               <span class="material-symbols-outlined text-text-secondary-dark text-base flex-shrink-0">description</span>
               <div class="min-w-0">
-                <p class="text-text-main-dark text-xs font-medium truncate">${f.name}</p>
+                <p class="text-text-main-dark text-xs font-medium truncate">${esc(f.name)}</p>
                 <p class="text-text-secondary-dark text-xs">${formatBytes(f.size)}</p>
               </div>
             </div>
@@ -343,10 +347,13 @@
 
           setProgress(100);
           const label = multiple
-            ? `${data.successful || selectedFiles.length} of ${data.total || selectedFiles.length} files indexed`
-            : `${data.filename || selectedFiles[0].name} indexed in store "${store}"`;
-          showStatus("Upload successful", label + (data.request_id ? ` · req: ${data.request_id.slice(0, 8)}` : ""), false);
-          toast(`Uploaded to "${store}"`, false);
+            ? `${data.successful} of ${data.total} files indexed` + (data.failed
+                ? ` · failed: ${data.files.filter(f => f.status === "failed").map(f => `${f.filename} (${f.error})`).join(", ")}`
+                : "")
+            : `${data.filename || selectedFiles[0].name} indexed in store "${store}"` + (data.message ? ` · ${data.message}` : "");
+          const failed = multiple && data.failed > 0;
+          showStatus(failed ? "Upload incomplete" : "Upload successful", label + (data.request_id ? ` · req: ${data.request_id.slice(0, 8)}` : ""), failed);
+          toast(failed ? "Some files failed" : `Uploaded to "${store}"`, failed);
           selectedFiles = [];
           renderFiles();
         } catch (e) {

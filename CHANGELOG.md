@@ -7,10 +7,209 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.7.0] - 2026-12-24
+
+A release about trust: documents are treated as text from strangers, keys can be limited
+to a store, and `search_confidence` says whether an answer was found. Read the upgrade
+notes; several limits that existed only on paper are now enforced.
+
+### Upgrade notes
+
+- **API key permissions are now enforced.** Before, every valid key could do
+  everything. Upload needs `upload`, search and batch search need `search`,
+  creating and deleting stores needs `stores`; `admin` includes them all. New keys
+  created without `permissions` no longer get `admin`. Expired keys are rejected.
+- **An upload over HTTP replaces the document with the same name** in that store.
+  Send the new form field `path` to keep files with the same name apart
+  (`tools/watch_ingest.py` does). Documents uploaded over HTTP by an older version
+  have no such name: the first new upload adds a second copy. To avoid that,
+  delete the store and upload its files again.
+- **One worker only.** `flamehaven-api` ignores `WORKERS` above 1: each worker had
+  its own index and overwrote the documents of the others.
+- **Limits are now enforced.** The `rate_limit_per_minute` of an API key was stored
+  but had no effect; more requests now get HTTP 429 with `Retry-After`. New keys
+  have 100 per minute. Daily and monthly quotas apply only if an administrator sets
+  them (`/api/admin/usage/quota/...`).
+- **`FAS_API_KEY`**: needs at least 16 characters, with any prefix. When it changes,
+  the old key stops working. Servers that share one key database need the same
+  value.
+- **Single sign-on for the admin routes** (`FLAMEHAVEN_IAM_PROVIDER=oidc`): the
+  token needs an admin role or scope. Before, any valid token was enough.
+- **`FLAMEHAVEN_ENC_KEY`**: with a malformed key, or without the `cryptography`
+  package, the server does not start. Before, key names were stored in plain text.
+- **API key database**: an installed package now keeps it in `./data/flamehaven.db`
+  instead of the package folder, where an upgrade could delete it. A database that
+  is already there stays in use.
+- **Searching a store that does not exist** gives HTTP 404 and no longer creates it.
+  An unknown `search_mode` gives HTTP 422. New servers have no `bootstrap.txt`.
+- **`search_confidence` and `low_confidence` mean something else** (see "Changed").
+  Limits that your program compares them with need a new look. `low_confidence` is
+  now also given in keyword and semantic search. `confidence_method` is
+  `word_coverage` or `vector_similarity`. The function `compute_search_confidence`
+  is replaced by `word_coverage`.
+- **PostgreSQL**: `PERSIST_PATH` is not used when `POSTGRES_ENABLED` is set. Upload
+  documents of older versions again to have their parts, not only their first 2,000
+  characters, in semantic search.
+- **`/metrics` and `/prometheus`** need an admin key, except for programs and pages on
+  the same computer. Before, private networks and everything behind a proxy on the same
+  computer had access. A Prometheus server on another computer or in another container
+  needs `authorization` in its configuration.
+- **Some uploads are refused now** (HTTP 400): binary files without a parser, and Office
+  files that unpack to more than 200 MB (`MAX_UNPACKED_SIZE_MB`). One request to
+  `/api/upload/multiple` may have 500 MB (`MAX_REQUEST_SIZE_MB`).
+- **Hidden text is no longer indexed**, for documents uploaded from now on. Upload older
+  documents again to have it removed.
+- **Answers of a language model** contain no images, and no links to addresses that stand
+  neither in the documents nor in the question.
+- **Lowest versions raised** where the old ones did not install or start:
+  `pydantic` 2.4, `python-json-logger` 2.0.1, `psutil` 5.9.6, `pymupdf` 1.23.5,
+  `openai` 1.55.3, `anthropic` 0.40.
+
+### Security
+
+Twenty-eight attacks (`benchmarks/attacks.py`) are now part of the repository. v1.6.5 stops
+none of them, this version stops all. What stays open is listed in
+[SECURITY.md](SECURITY.md).
+
+- **Instructions hidden in documents**: characters, HTML elements, Markdown comments,
+  Word and PDF text that no reader can see are left out of the index.
+- **Documents that pose as the question**: every document in a prompt stands between
+  marks with a random code. Before, a document could end the context and ask its own
+  question.
+- **Data in links and images**: a persuaded model could send text of other documents to
+  another server as part of an address. Such addresses are removed, also from streams.
+- **Access keys in documents** (AWS, GitHub, Google, Slack, `sk-...`, private keys) are
+  not sent to the model provider.
+- **Keys for one store**: permission `store:NAME`, or OAuth scope
+  `filesearch:store:NAME`. Before, each key could search every store.
+- **Guessing keys**: 20 wrong keys per minute and address, then HTTP 429
+  (`FAILED_KEYS_PER_MINUTE`). There was no limit, also not for the admin key.
+- **Large requests** were stored on the disk before the key was checked. The size is now
+  checked first, and more than 1 MB needs a valid key.
+- **One file could stop the server**: a LaTeX file of some hundred kilobytes kept it busy
+  for minutes.
+- **WebSocket**: `query`, `max_tokens` and `temperature` had no limits, and errors showed
+  internal messages.
+- **`X-Request-ID`** with other characters than letters, digits and `._:-` is replaced:
+  its text went into the log and the response.
+- **Dependencies**: `starlette` 1.11, `python-multipart` 0.0.35 (both on Python 3.11 and
+  newer) and `PyJWT` 2.15, because of CVE-2026-155725, CVE-2026-54283, CVE-2026-149228
+  and CVE-2026-101918. On older versions of Python these fixes do not exist.
+- **Checks on GitHub** use fixed versions of actions by other authors.
+- **Store names could leave the storage folder**: a store named `../../x` was
+  written, overwritten and deleted outside `PERSIST_PATH`. Special characters in
+  store names are now encoded in the file name, which also makes stores such as
+  `team/hr` survive a restart. Existing files are renamed at startup.
+- **Script in the dashboard**: store, file and key names were put into the pages as
+  HTML, so a name could run script in the browser of an administrator.
+- **Results of other stores**: `semantic_results` could contain file names of other
+  stores, also of deleted ones. Vectors are now searched per store and removed with
+  it.
+- **API keys with `FLAMEHAVEN_ENC_KEY` set** could not be listed or revoked. A key
+  whose permissions cannot be read now has none.
+
+### Added
+
+- `persisted`, `deduplicated` and a `message` in the upload response: whether the
+  document is on disk, was already there, or had no readable text.
+- Warning at startup when `PERSIST_PATH` is not set. The Docker image and
+  `docker-compose.yml` now set it, include the document parsers, all LLM providers
+  and the dashboard, and use a health check that works.
+- `/dashboard/` is part of the installed package. Extra `redis`; `requests` in the
+  extra `ollama`; `py.typed`.
+- `CACHE_TTL_SEC` and `CACHE_MAX_SIZE` were documented but not read.
+- `benchmarks/`: one program for accuracy, speed, attacks, a run against a real server
+  and the test suite. Every run, also a plain `pytest`, adds a line to
+  `benchmarks/history.jsonl`.
+
+### Changed
+
+- **Keyword search is ranked** (BM25, then parts of words) instead of returning
+  documents in upload order, **semantic search is ranked by vector similarity**
+  instead of by keywords. On questions that were not used while improving the search
+  (43 with an answer, 178 documents) the right document came first in 81% (keyword,
+  before 28%), 56% (semantic, before 30%) and 81% (hybrid, before 77%).
+- **`search_confidence`** is the share of the question's words that the best passage
+  of the first source has; rare words count more. Before, it was a fixed number for
+  keyword search and the agreement of the two rankings for hybrid search. On the same
+  questions `low_confidence` now marks 9% of the right answers (hybrid, before 55%)
+  and all 12 questions about something that is in no document (before 83%). It marks
+  only half of the questions about a known topic whose answer is missing.
+- **Forms of a word** find each other in keyword and hybrid search: "change",
+  "changes" and "changing", and Korean words with any particle or common ending,
+  also after Latin names. No dictionary is used.
+- **Hybrid search** counts the vector ranking 0.3 as much as the keyword ranking
+  (before: equally).
+- **Questions** keep their numbers and names: `v2.5.7`, `config.yaml` and `chapter 5`
+  lost their dots and digits before the search. A language model gets the question as
+  it was asked, not the shortened form ("not" was removed). Filters such as
+  `type:pdf` are reported in `search_intent` but do not limit the search; they are no
+  longer searched as text.
+- **PostgreSQL backend** works: it did not start on a new database, vector search
+  always failed, updates added a second copy, and after a restart only keyword search
+  found the documents. Documents and their parts are now loaded at the start, and
+  several servers on one database see each other's changes. When the database does not
+  answer, searches go on with what is in memory and uploads report an error.
+  Checked with PostgreSQL and pgvector on Windows.
+- **Usage** is recorded for all routes with an API key and is shown by
+  `/api/admin/usage` and the dashboard; recording takes 0.2 ms (before 18 ms, one
+  Windows PC).
+- **LLM providers** get the documents found with the requested `search_mode`
+  (before: always semantic), and for long documents the best passage instead of the
+  first 1,200 characters. Streaming got the first documents of the store regardless
+  of the question; it now uses hybrid search.
+- **Speed**, one Windows PC, synthetic 200-word documents: hybrid search with 5,000
+  documents 2,300 ms -> about 200 ms, index refresh after an upload 4 s -> 0.3 s,
+  start with 1,000 stored documents 13 s -> 4 s. Results are the same.
+- Uploads and searches run in threads: `/health` and other requests are answered
+  while a large file is read.
+
+### Removed
+
+- `docs/history/`, the reports of v1.2 to v1.6.3, `docs/PERFORMANCE_BASELINE.md` (targets,
+  not measurements), `eval_self.py` (replaced by `benchmarks/`),
+  `tools/verify_semantic_core.py` and the design drafts in `uiux/`. They are in the
+  history of the repository.
 
 ### Fixed
 
+- **Data loss**: a store file that could not be read (damaged, or of another
+  version) was replaced by the next upload. It is now kept as
+  `*.unreadable-<time>`, with an error in the log.
+- **Outdated answers**: text removed from a file was still found after uploading the
+  new version, and cached answers were returned after an upload or after deleting
+  the store.
+- **Batch search** failed for every query.
+- **Image search** in a store that does not exist gives HTTP 404.
+- **Tests** no longer write keys into the key database of a checkout
+  (`data/flamehaven.db`).
+- **Empty stores** were gone after a restart with `PERSIST_PATH`.
+- **Dashboard**: usage, cache and store lists were empty or wrong (a success rate of
+  98% was shown as 9800%), search results had "No preview", and the revoke button of
+  `/admin/dashboard` sent no key. Browsers of other sites may send `X-API-Key`.
+- **An unreadable key database** gives HTTP 503 instead of "invalid key".
+- **HTTP errors** lost their headers (`Retry-After`, `WWW-Authenticate`).
+- **Haystack**: the converter works in a pipeline. HWP is no longer listed as
+  supported; there never was a parser. `flamehaven-api` without the `api` extra says
+  what to install. `examples/` run again.
+- **Errors reported as success**: failed files in `/api/upload/multiple`, two files
+  with the same name in one request, failed single uploads, an LLM provider without
+  an answer (now HTTP 502), an unusable server (`/health` now HTTP 503). A search
+  without a match no longer lists unrelated documents as sources.
+- **Office files without the `parsers` extra** were indexed as binary noise.
+- **Start without a Gemini key** works for the other LLM providers. A Gemini model
+  name with `LLM_PROVIDER=openai` or `anthropic` gives a warning.
+- **Redis cache**: the first search of each query failed with HTTP 500, and one
+  cached answer was used for all search modes and models.
+- **Cache administration** (`/api/admin/cache/*`) acted on a cache that the server
+  does not use.
+- **Text files** in CP949 (Korean Windows) and UTF-16 lost their Korean text. LaTeX
+  `\%` cut the rest of the line. WebVTT times without hours were not recognized.
+- `/api/admin/usage/quota/global` could not be reached, stores with `/` in the name
+  could not be deleted, `/docs` was blank because of the content security policy,
+  dashboard counters stayed at 0, JSON logs had no time, development logging printed
+  an error instead of each message, an image over the size limit gave a `TypeError`.
+- Extracted text of every upload stayed in memory until restart.
 - **Embeddings without NumPy**: `EmbeddingGenerator` returned the same constant
   vector for every text when NumPy was not installed (the case after a plain
   `pip install flamehaven-filesearch`), so every similarity was 1.0. Image
@@ -27,6 +226,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to 0.5-0.8. Each vector now has its own scale. The same range was applied to
   vectors passed to the HNSW index, which could make unrelated texts look alike;
   they are now passed unchanged. In-memory similarity scores change slightly.
+- **Ollama embeddings of another length**: when Ollama failed, the 384-value DSP
+  fallback was mixed with the model's vectors (768 values for
+  `nomic-embed-text`) and semantic and hybrid search raised `ValueError`. Search
+  now compares only vectors of the same length as the query; keyword search
+  still covers the other documents.
+- **Ollama embedding cache**: the cache key used only the first 256 characters,
+  so longer texts with the same start shared one vector. It now uses the whole
+  text sent to the model (up to 2,000 characters).
 - **`docs/wiki/Gravitas_DSP_Engine.md`**: corrected the usage example, the NumPy
   requirement, the quantization description and the storage description.
 
@@ -993,7 +1200,7 @@ Remaining backend-only (intentional — advanced/flag-gated features):
 **For existing v1.1.0 users:**
 1. Generate API key using admin endpoint
 2. Include `Authorization: Bearer <key>` in all requests to protected endpoints
-3. See [SECURITY.md](SECURITY.md#api-key-authentication) for detailed migration
+3. See `SECURITY.md` for detailed migration
 
 ### Performance
 - Batch search optimized for 1-100 concurrent queries
@@ -1257,7 +1464,7 @@ This release represents a comprehensive upgrade to production-ready status with 
 
 ### 🔄 Migration from v1.0.0
 
-See [UPGRADING.md](UPGRADING.md) for detailed migration guide.
+
 
 **Breaking Changes**: None (fully backward compatible)
 

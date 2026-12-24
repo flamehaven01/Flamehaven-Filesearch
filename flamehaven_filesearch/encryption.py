@@ -1,8 +1,9 @@
 """
 Encryption utilities for Flamehaven Filesearch.
 
-Provides optional AES-256-GCM (Fernet) encryption for sensitive fields.
-If no key is provided, encryption is disabled but interfaces still work.
+Provides optional Fernet encryption (AES-128-CBC with HMAC-SHA256) for sensitive
+fields. If no key is provided, encryption is disabled but interfaces still work. A
+key that cannot be used is an error, never a silent switch to plain text.
 """
 
 import logging
@@ -25,22 +26,22 @@ class EncryptionService:
     """Wrapper around Fernet to encrypt/decrypt strings when enabled."""
 
     def __init__(self, key: Optional[str] = None):
-        if key and _CRYPTO_AVAILABLE:
-            try:
-                # Accept either raw Fernet key or 32-byte base64url
-                self._fernet = Fernet(
-                    key.encode() if not key.startswith("gAAAA") else key
-                )
-                self.enabled = True
-            except Exception as exc:  # pragma: no cover - defensive
-                logger.warning("Invalid encryption key, disabling encryption: %s", exc)
-                self._fernet = None
-                self.enabled = False
-        else:
-            self._fernet = None
-            self.enabled = False
-            if key and not _CRYPTO_AVAILABLE:
-                logger.warning("cryptography not installed; encryption disabled")
+        self._fernet = None
+        self.enabled = False
+        if not key:
+            return
+        if not _CRYPTO_AVAILABLE:
+            raise RuntimeError(
+                "FLAMEHAVEN_ENC_KEY is set but the cryptography package is missing"
+            )
+        try:
+            self._fernet = Fernet(key.encode())
+        except ValueError as exc:
+            raise ValueError(
+                "FLAMEHAVEN_ENC_KEY is not a valid Fernet key (32 bytes, url-safe "
+                "base64)"
+            ) from exc
+        self.enabled = True
 
     @classmethod
     def from_env(cls, env_var: str = "FLAMEHAVEN_ENC_KEY") -> "EncryptionService":

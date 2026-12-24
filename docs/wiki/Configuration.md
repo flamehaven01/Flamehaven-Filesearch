@@ -3,8 +3,6 @@
 Flamehaven FileSearch loads settings from the `Config` dataclass, environment
 variables, and CLI flags. Use this document as the single source of truth.
 
-**Last updated:** v1.6.1
-
 ---
 
 ## 1. LLM Provider Selection
@@ -60,6 +58,9 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `local_model` | `str` | `gemma4:27b` | Model name passed to Ollama (`LOCAL_MODEL`). |
 | `openai_base_url` | `Optional[str]` | `None` | Override for OpenAI-compatible endpoints (`OPENAI_BASE_URL`). |
 | `max_file_size_mb` | `int` | `50` | Hard limit per file upload. Applies to REST + SDK. |
+| `max_request_size_mb` | `int` | `500` | All files of one request to `/api/upload/multiple` together. |
+| `max_unpacked_size_mb` | `int` | `200` | What an Office file (a ZIP archive) may unpack to. |
+| `failed_keys_per_minute` | `int` | `20` | Wrong API keys from one address before it gets HTTP 429. |
 | `upload_timeout_sec` | `int` | `60` | Maximum time to wait for Gemini ingest operations. |
 | `default_model` | `str` | `gemini-2.5-flash` | Model passed to `google-genai`. |
 | `max_output_tokens` | `int` | `1024` | Upper bound for generated answers. |
@@ -123,11 +124,21 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Gemini authentication | `export GEMINI_API_KEY="AIza..."` |
 | `DEFAULT_MODEL` | Override `Config.default_model` | `export DEFAULT_MODEL="gemini-2.0-pro"` |
 | `MAX_FILE_SIZE_MB` | Increase upload limit | `export MAX_FILE_SIZE_MB=200` |
+| `MAX_REQUEST_SIZE_MB` | All files of one multiple upload together | `export MAX_REQUEST_SIZE_MB=1000` |
+| `MAX_UNPACKED_SIZE_MB` | Unpacked size of an Office file | `export MAX_UNPACKED_SIZE_MB=400` |
+| `FAILED_KEYS_PER_MINUTE` | Wrong keys allowed per address | `export FAILED_KEYS_PER_MINUTE=50` |
 | `UPLOAD_TIMEOUT_SEC` | Slow network support | `export UPLOAD_TIMEOUT_SEC=180` |
 | `MAX_OUTPUT_TOKENS` | Larger answers | `export MAX_OUTPUT_TOKENS=2048` |
 | `TEMPERATURE` | Model sampling | `export TEMPERATURE=0.2` |
 | `MAX_SOURCES` | Number of citations | `export MAX_SOURCES=3` |
-| `CACHE_TTL_SEC` / `CACHE_MAX_SIZE` | Search cache tuning |  |
+| `PERSIST_PATH` | Folder that keeps the documents. Unset: they are lost when the server stops | `export PERSIST_PATH=/srv/flamehaven/data/index` |
+| `FLAMEHAVEN_ADMIN_KEY` | Token for the admin routes, needed to create API keys | `export FLAMEHAVEN_ADMIN_KEY="..."` |
+| `FAS_API_KEY` | API key created at the start for upload, search and stores, 16 characters or more. When it changes, the old one stops working | `export FAS_API_KEY="..."` |
+| `FLAMEHAVEN_DB_PATH` | API key database (default `./data/flamehaven.db`) | `export FLAMEHAVEN_DB_PATH=/srv/flamehaven/data/keys.db` |
+| `FLAMEHAVEN_ENC_KEY` | Encrypts names and permissions of API keys (32 bytes, base64) | `export FLAMEHAVEN_ENC_KEY="..."` |
+| `USAGE_TRACKING_ENABLED` | Record requests per API key (default: on). Off: quotas are not enforced | `export USAGE_TRACKING_ENABLED=false` |
+| `FLAMEHAVEN_USAGE_DB_PATH` | Usage database (default `./data/usage.db`) | `export FLAMEHAVEN_USAGE_DB_PATH=/srv/flamehaven/data/usage.db` |
+| `CACHE_TTL_SEC` / `CACHE_MAX_SIZE` | Search cache tuning | `export CACHE_TTL_SEC=60` |
 | `ENVIRONMENT` | Logging mode (`production` / `development`) | `export ENVIRONMENT=development` |
 | `UPLOAD_RATE_LIMIT` | e.g. `30/minute` | `export UPLOAD_RATE_LIMIT="30/minute"` |
 | `SEARCH_RATE_LIMIT` | e.g. `200/minute` |  |
@@ -167,12 +178,13 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 flags:
 
 ```bash
-HOST=0.0.0.0 PORT=9000 WORKERS=4 RELOAD=false flamehaven-api
+HOST=0.0.0.0 PORT=9000 RELOAD=false flamehaven-api
 ```
 
 - `HOST`: Bind address.
 - `PORT`: HTTP port.
-- `WORKERS`: Uvicorn workers (ignored when `RELOAD=true`).
+- `WORKERS`: only `1` is supported, because the index lives in one process.
+  Larger values are ignored with a message.
 - `RELOAD`: Hot reload during development (`true`/`false`).
 
 ---
@@ -182,16 +194,16 @@ HOST=0.0.0.0 PORT=9000 WORKERS=4 RELOAD=false flamehaven-api
 | Endpoint | Default | Env Override |
 |----------|---------|--------------|
 | `/api/upload/single`, `/upload` | `10/minute` | `UPLOAD_RATE_LIMIT` |
-| `/api/upload/multiple`, `/upload-multiple` | `5/minute` | `MULTI_UPLOAD_RATE_LIMIT` |
+| `/api/upload/multiple`, `/upload-multiple` | `5/minute` | `UPLOAD_MULTI_RATE_LIMIT` |
 | `/api/search` (POST/GET) | `100/minute` | `SEARCH_RATE_LIMIT` |
-| `/metrics`, `/prometheus` | `100/minute` | `METRICS_RATE_LIMIT` |
+| `/metrics`, `/prometheus` | `100/minute` | (fixed) |
 
 Rate limits follow SlowAPI syntax (`N/period`). Supported units: `second`,
 `minute`, `hour`, `day`.
 
 > `/metrics` and `/prometheus` are disabled by default. Enable with
 > `FLAMEHAVEN_METRICS_ENABLED=1`. When enabled, access requires admin
-> permission unless the request originates from an internal network.
+> permission, except for programs and pages on the same computer.
 
 ---
 
@@ -219,9 +231,13 @@ reset_all_caches()
 - When `google-genai` SDK is missing, the fallback in-memory store
   `_local_store_docs` keeps contents in-process. Use `allow_offline=True` for
   unit tests.
-- To persist fallback metadata across restarts, enable the PostgreSQL backend
+- To keep documents across restarts, set `PERSIST_PATH` to a folder: each store is
+  written there as one JSON file after every upload.
+- Alternatively, enable the PostgreSQL backend
   with `POSTGRES_ENABLED=1` and `POSTGRES_DSN`.
   Install dependencies via `pip install flamehaven-filesearch[postgres]`.
+  `PERSIST_PATH` is then not used. Several servers can share one database; each
+  answers from its cache for up to `CACHE_TTL_SEC` after another server's upload.
 - To enable the PostgreSQL vector backend, set `VECTOR_BACKEND=postgres` and
   ensure the `pgvector` extension is available on the database server.
 - To enable vision delegates, install `flamehaven-filesearch[vision]` and set
@@ -234,9 +250,8 @@ reset_all_caches()
 1. **Per-environment `.env`**: Create `.env.development`, `.env.production`, and
    load them via process manager.
 2. **Secrets**: Limit API key scope at Google AI Studio. Rotate quarterly.
-3. **Autoscaling**: When running multiple instances, point them to a shared
-   `CACHE_BACKEND` (Redis) if you require cross-node caching. The current cache
-   is in-memory; an adapter can be added via the factory functions.
+3. **Several instances** can share a cache: `CACHE_BACKEND=redis`, `REDIS_HOST`,
+   `REDIS_PORT` (`pip install flamehaven-filesearch[redis]`).
 
 For additional examples, see `examples/api_example.py` and
 `tests/test_security.py` (config validation tests).

@@ -39,6 +39,10 @@
     .stat-card:hover { border-color: #137fec55; box-shadow: 0 0 0 1px #137fec22; }
     .nav-link { transition: background 0.15s, color 0.15s; }
   </style>
+  <script>
+    // Names of stores, files and keys come from users: escape before innerHTML.
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  </script>
 </head>
 <body class="bg-background-dark font-display text-text-main-dark">
 
@@ -55,7 +59,7 @@
           </div>
           <div class="flex flex-col">
             <span class="text-text-main-dark text-base font-bold leading-tight">Filesearch Ops</span>
-            <span class="text-text-secondary-dark text-xs">v1.6.5</span>
+            <span class="text-text-secondary-dark text-xs">v1.7.0</span>
           </div>
         </div>
         <nav class="flex flex-col gap-1 mt-2">
@@ -265,7 +269,7 @@
           }
 
           // Metrics - stores count
-          const mResp = await fetch("/api/metrics").catch(() => null);
+          const mResp = await fetch("/api/metrics", { headers: localStorage.getItem("fh_bearer_token") ? { Authorization: `Bearer ${localStorage.getItem("fh_bearer_token")}` } : {} }).catch(() => null);
           if (mResp && mResp.ok) {
             const m = await mResp.json();
             setText("stat-stores", m.stores_count ?? "--");
@@ -279,7 +283,7 @@
             const storesList = document.getElementById("stores-list");
             if (storesList && storeNames.length > 0) {
               storesList.innerHTML = storeNames.map(s =>
-                `<span class="px-3 py-1 rounded-full bg-primary/15 border border-primary/30 text-primary text-xs font-mono">${s}</span>`
+                `<span class="px-3 py-1 rounded-full bg-primary/15 border border-primary/30 text-primary text-xs font-mono">${esc(s)}</span>`
               ).join("");
             } else if (storesList) {
               storesList.innerHTML = `<span class="text-text-secondary-dark text-sm">No stores yet. <a href="upload.html" class="text-primary hover:underline">Upload files</a> to create one.</span>`;

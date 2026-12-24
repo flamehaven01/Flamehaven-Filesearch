@@ -47,6 +47,9 @@ class Config:
     openai_base_url: Optional[str] = None  # e.g. https://api.moonshot.cn/v1
 
     max_file_size_mb: int = 50
+    max_unpacked_size_mb: int = 200  # Office files are archives
+    max_request_size_mb: int = 500  # all files of one upload together
+    failed_keys_per_minute: int = 20  # per address
     upload_timeout_sec: int = 60
     default_model: str = "gemini-2.5-flash"
     max_output_tokens: int = 1024
@@ -298,11 +301,16 @@ class Config:
             local_model=os.getenv("LOCAL_MODEL", "gemma4:27b"),
             openai_base_url=os.getenv("OPENAI_BASE_URL") or None,
             max_file_size_mb=int(os.getenv("MAX_FILE_SIZE_MB", "50")),
+            max_unpacked_size_mb=int(os.getenv("MAX_UNPACKED_SIZE_MB", "200")),
+            max_request_size_mb=int(os.getenv("MAX_REQUEST_SIZE_MB", "500")),
+            failed_keys_per_minute=int(os.getenv("FAILED_KEYS_PER_MINUTE", "20")),
             upload_timeout_sec=int(os.getenv("UPLOAD_TIMEOUT_SEC", "60")),
             default_model=os.getenv("DEFAULT_MODEL", "gemini-2.5-flash"),
             max_output_tokens=int(os.getenv("MAX_OUTPUT_TOKENS", "1024")),
             temperature=float(os.getenv("TEMPERATURE", "0.5")),
             max_sources=int(os.getenv("MAX_SOURCES", "5")),
+            cache_ttl_sec=int(os.getenv("CACHE_TTL_SEC", "600")),
+            cache_max_size=int(os.getenv("CACHE_MAX_SIZE", "1024")),
             cache_backend=os.getenv("CACHE_BACKEND", "memory"),
             redis_host=os.getenv("REDIS_HOST", "localhost"),
             redis_port=int(os.getenv("REDIS_PORT", "6379")),

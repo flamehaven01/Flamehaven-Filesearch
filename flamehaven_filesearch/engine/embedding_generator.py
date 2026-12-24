@@ -12,7 +12,9 @@ import logging
 import math
 import os
 import re
-from typing import Any, Dict, List, Optional
+import threading
+from functools import lru_cache
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +25,20 @@ try:
 except ImportError:
     NUMPY_AVAILABLE = False
     logger.warning("NumPy not found. Using pure Python fallback.")
+
+
+@lru_cache(maxsize=65536)
+def _hash_feature(feature: str, dim: int) -> Tuple[int, float]:
+    """
+    Position and sign of a feature in the vector, from its SHA-256 hash.
+
+    Cached because the same character n-grams come back in every text.
+    """
+    h = hashlib.sha256(feature.encode("utf-8")).digest()
+    # Index from first 4 bytes, sign from next 4 bytes (collision mitigation)
+    idx = int.from_bytes(h[:4], "big") % dim
+    sign = 1.0 if int.from_bytes(h[4:8], "big") % 2 == 0 else -1.0
+    return idx, sign
 
 
 class EmbeddingGenerator:
@@ -55,6 +71,7 @@ class EmbeddingGenerator:
         """Initialize vectorizer - instant, no model loading."""
         self.vector_dim = self.VECTOR_DIM  # Expose as instance variable
         self._essence_cache: Dict[str, Any] = {}
+        self._cache_lock = threading.Lock()  # the API calls from many threads
         self._cache_hits = 0
         self._cache_misses = 0
         self._model_loaded = True  # Always ready
@@ -147,16 +164,7 @@ class EmbeddingGenerator:
 
         # Signed feature hashing (SIDRCE core algorithm)
         for feature, weight in self._extract_features(text, lang=lang):
-            # SHA-256 deterministic hashing
-            h = hashlib.sha256(feature.encode("utf-8")).digest()
-
-            # Index from first 4 bytes
-            h_idx = int.from_bytes(h[:4], "big")
-            idx = h_idx % self.VECTOR_DIM
-
-            # Sign from next 4 bytes (collision mitigation)
-            h_sign = int.from_bytes(h[4:8], "big")
-            sign = 1.0 if (h_sign % 2 == 0) else -1.0
+            idx, sign = _hash_feature(feature, self.VECTOR_DIM)
 
             # Accumulate with weight
             vector[idx] += sign * weight
@@ -187,9 +195,10 @@ class EmbeddingGenerator:
         attuned = self._attuned_text(text)
 
         # Cache check
-        if attuned in self._essence_cache:
+        cached = self._essence_cache.get(attuned)
+        if cached is not None:
             self._cache_hits += 1
-            return self._essence_cache[attuned]
+            return cached
 
         self._cache_misses += 1
 
@@ -206,10 +215,10 @@ class EmbeddingGenerator:
         vector = self._vectorize_text(attuned, lang=resolved_lang)
 
         # Cache management (LRU-like)
-        if len(self._essence_cache) >= self.CACHE_SIZE:
-            self._essence_cache.pop(next(iter(self._essence_cache)))
-
-        self._essence_cache[attuned] = vector
+        with self._cache_lock:
+            if len(self._essence_cache) >= self.CACHE_SIZE:
+                self._essence_cache.pop(next(iter(self._essence_cache)))
+            self._essence_cache[attuned] = vector
 
         return vector
 
@@ -337,6 +346,7 @@ class OllamaEmbeddingProvider:
         self._fallback = fallback or EmbeddingGenerator()
         self._vector_dim: Optional[int] = None  # discovered on first call
         self._cache: Dict[str, Any] = {}
+        self._cache_lock = threading.Lock()
         self._cache_hits = 0
         self._cache_misses = 0
         self._consecutive_failures = 0
@@ -447,10 +457,12 @@ class OllamaEmbeddingProvider:
             return self._fallback.generate(text, lang)
 
         # Cache lookup
-        cache_key = f"{self._model}:{text[:256]}"
-        if cache_key in self._cache:
+        prompt = text[:2000]  # Ollama models have context limits
+        cache_key = f"{self._model}:{prompt}"
+        cached = self._cache.get(cache_key)
+        if cached is not None:
             self._cache_hits += 1
-            return self._cache[cache_key]
+            return cached
 
         # Lazy probe on first real call
         if self._available is None:
@@ -469,7 +481,7 @@ class OllamaEmbeddingProvider:
 
         # Call API
         self._cache_misses += 1
-        vec = self._call_api(text[:2000])  # Ollama models have context limits
+        vec = self._call_api(prompt)
         if vec is None:
             self._consecutive_failures += 1
             if self._consecutive_failures >= 3:
@@ -481,9 +493,10 @@ class OllamaEmbeddingProvider:
         self._consecutive_failures = 0
 
         # LRU-style cache eviction
-        if len(self._cache) >= self.CACHE_SIZE:
-            self._cache.pop(next(iter(self._cache)))
-        self._cache[cache_key] = vec
+        with self._cache_lock:
+            if len(self._cache) >= self.CACHE_SIZE:
+                self._cache.pop(next(iter(self._cache)))
+            self._cache[cache_key] = vec
         return vec
 
     def generate_image_bytes(self, image_bytes: bytes) -> Any:

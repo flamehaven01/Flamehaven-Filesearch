@@ -176,12 +176,13 @@ class MetricsCollector:
     @staticmethod
     def _sum_metric(name: str) -> float:
         """Aggregate samples for a given metric name."""
-        total = 0.0
-        for metric in registry.collect():
-            if metric.name == name:
-                for sample in metric.samples:
-                    total += float(sample.value)
-        return total
+        # A counter "x_total" is collected as metric "x" with samples "x_total"
+        return sum(
+            float(sample.value)
+            for metric in registry.collect()
+            for sample in metric.samples
+            if sample.name == name
+        )
 
     @staticmethod
     def summary() -> dict:
@@ -395,51 +396,3 @@ def get_metrics_content_type() -> str:
         Content type string
     """
     return CONTENT_TYPE_LATEST
-
-
-# Metric name constants for easy reference
-class MetricNames:
-    """Constants for metric names"""
-
-    HTTP_REQUESTS_TOTAL = "http_requests_total"
-    HTTP_REQUEST_DURATION = "http_request_duration_seconds"
-    FILE_UPLOADS_TOTAL = "file_uploads_total"
-    FILE_UPLOAD_SIZE = "file_upload_size_bytes"
-    FILE_UPLOAD_DURATION = "file_upload_duration_seconds"
-    SEARCH_REQUESTS_TOTAL = "search_requests_total"
-    SEARCH_DURATION = "search_duration_seconds"
-    SEARCH_RESULTS_COUNT = "search_results_count"
-    CACHE_HITS_TOTAL = "cache_hits_total"
-    CACHE_MISSES_TOTAL = "cache_misses_total"
-    CACHE_SIZE = "cache_size"
-    RATE_LIMIT_EXCEEDED = "rate_limit_exceeded_total"
-    ERRORS_TOTAL = "errors_total"
-    SYSTEM_CPU_USAGE = "system_cpu_usage_percent"
-    SYSTEM_MEMORY_USAGE = "system_memory_usage_percent"
-    SYSTEM_DISK_USAGE = "system_disk_usage_percent"
-    STORES_TOTAL = "stores_total"
-    ACTIVE_REQUESTS = "active_requests"
-
-
-# Example metrics output
-EXAMPLE_METRICS_OUTPUT = """
-# HELP http_requests_total Total HTTP requests
-# TYPE http_requests_total counter
-http_requests_total{method="POST",endpoint="/api/search",status="200"} 150.0
-
-# HELP http_request_duration_seconds HTTP request duration in seconds
-# TYPE http_request_duration_seconds histogram
-http_request_duration_seconds_bucket{method="POST",endpoint="/api/search",le="0.1"} 50.0
-http_request_duration_seconds_bucket{method="POST",endpoint="/api/search",
-le="0.5"} 120.0
-http_request_duration_seconds_sum{method="POST",endpoint="/api/search"} 45.2
-http_request_duration_seconds_count{method="POST",endpoint="/api/search"} 150.0
-
-# HELP cache_hits_total Total cache hits
-# TYPE cache_hits_total counter
-cache_hits_total{cache_type="search"} 89.0
-
-# HELP system_cpu_usage_percent System CPU usage percentage
-# TYPE system_cpu_usage_percent gauge
-system_cpu_usage_percent 25.3
-"""

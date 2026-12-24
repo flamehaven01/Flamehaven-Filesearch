@@ -88,6 +88,13 @@ def validate_oauth_token(
         logger.debug("OAuth token validation failed: %s", e)
         return None
 
+    return token_info(payload, config.oauth_audience)
+
+
+def token_info(
+    payload: Dict[str, Any], audience: Optional[str] = None
+) -> OAuthTokenInfo:
+    """Subject, roles and scopes of a token that was already verified."""
     subject = (
         payload.get("sub")
         or payload.get("preferred_username")
@@ -104,7 +111,7 @@ def validate_oauth_token(
         roles=sorted(set(roles)),
         scopes=sorted(set(scopes)),
         issuer=payload.get("iss"),
-        audience=config.oauth_audience,
+        audience=audience,
         claims=payload,
     )
 
@@ -126,14 +133,18 @@ def oauth_permissions(
         normalized = scope.strip().lower()
         if normalized in scope_map:
             permissions.append(scope_map[normalized])
+        elif normalized.startswith("filesearch:store:"):
+            # limits the token to a store; names of stores are case-sensitive
+            permissions.append(scope.strip()[len("filesearch:") :])
         elif normalized in {"search", "upload", "stores", "admin"}:
             permissions.append(normalized)
 
+    admin_roles = {role.strip().lower() for role in config.oauth_required_roles}
     for role in oauth_info.roles:
         role_norm = role.strip().lower()
         if role_norm in {"admin", "filesearch-admin", "fs-admin"}:
             permissions.append("admin")
-        if role_norm in config.oauth_required_roles:
+        if role_norm in admin_roles:
             permissions.append("admin")
 
     return sorted(set(permissions))

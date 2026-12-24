@@ -6,14 +6,13 @@ Intent-Refiner (query optimization)
 """
 
 import logging
+import threading
 from typing import Any, Dict, List, Optional, Set
 
 try:
     from google import genai as google_genai
-    from google.genai import types as google_genai_types
 except ImportError:  # pragma: no cover - optional dependency
     google_genai = None
-    google_genai_types = None
 
 from .config import Config
 from .engine import ChronosConfig, ChronosGrid, GravitasPacker, IntentRefiner
@@ -54,6 +53,12 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
     ):
         self.config = config or Config(api_key=api_key)
 
+        # The API searches and uploads in worker threads. _index_lock guards the
+        # in-memory index; _save_lock keeps snapshots in order and is always
+        # taken first.
+        self._index_lock = threading.RLock()
+        self._save_lock = threading.RLock()
+
         # Provider-RAG mode: non-Gemini LLM + local semantic retrieval
         self._use_provider_rag: bool = self.config.llm_provider.lower() != "gemini"
         self._llm_provider: Optional[AbstractLLMProvider] = None
@@ -88,17 +93,24 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
 
         self.stores: Dict[str, str] = {}  # Track remote IDs or local handles
 
+        # PostgreSQL holds the documents; they are searched in memory
+        self._database: Any = None
+        # store_name -> state of the store in the database when it was last loaded
+        self._db_revisions: Dict[str, Any] = {}
+        # store_name -> uri -> id of the row that is in memory
+        self._db_ids: Dict[str, Dict[str, int]] = {}
         if not self._use_native_client:
+            self._metadata_store = MemoryMetadataStore(self._local_store_docs)
             if self.config.postgres_enabled:
-                self._metadata_store = create_metadata_store(self.config)
-                for store_name in self._metadata_store.list_store_names():
-                    self.stores[store_name] = f"local://{store_name}"
-            else:
-                self._metadata_store = MemoryMetadataStore(self._local_store_docs)
+                self._database = create_metadata_store(self.config)
 
         # Persistence layer (opt-in via PERSIST_PATH env var)
+        persist_path = getattr(self.config, "persist_path", None)
+        if self._database and persist_path:
+            logger.warning("PERSIST_PATH is not used: PostgreSQL holds the documents")
+            persist_path = None
         self._persistence: Optional[FlamehavenPersistence] = get_persistence(
-            getattr(self.config, "persist_path", None)
+            persist_path
         )
 
         # Use config-driven provider if specified; fall back to env-driven singleton
@@ -143,12 +155,20 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
         self._atom_store_docs: Dict[str, Dict[str, Any]] = {}
         # BM25 per store: store_name -> (BM25, uri_map)
         self._bm25_indices: Dict[str, Any] = {}
+        # store_name -> uri -> (doc, its word counts), reused while doc is the same
+        self._bm25_counts: Dict[str, Dict[str, Any]] = {}
+        # store_name -> uri -> position in the store's documents
+        self._doc_positions: Dict[str, Dict[str, int]] = {}
         # Stores needing BM25 rebuild before next hybrid search
         self._bm25_dirty: Set[str] = set()
         # Quality gate + meta-learner (LOGOS/LEDA integration)
         self._quality_gate = SearchQualityGate()
         self._meta_learner = SearchMetaLearner()
         self._meta_alpha: Dict[str, float] = {}
+
+        if self._database:
+            for store_name in self._database.list_store_names():
+                self._sync_from_database(store_name)
 
         if not self._use_native_client and "default" not in self.stores:
             self.create_store("default")
@@ -195,6 +215,8 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
                 logger.error("Failed to create store '%s': %s", name, e)
                 raise
 
+        if self._database:
+            self._database.ensure_store(name)
         store_id = f"local://{name}"
         self.stores[name] = store_id
         self._local_store_docs.setdefault(name, [])
@@ -202,11 +224,22 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
             self._metadata_store.ensure_store(name)
         if self.vector_store:
             self.vector_store.ensure_store(name)
+        # So that it exists after a restart, even if nothing is uploaded
+        if self._persistence and not self._persistence.has_store(name):
+            self._snapshot_store(name)
         logger.info("Created local store '%s' (fallback mode)", name)
         return store_id
 
     def list_stores(self) -> Dict[str, str]:
         """Return a copy of the store name -> resource ID mapping."""
+        if self._database:
+            try:
+                names = self._database.list_store_names()
+            except Exception as e:
+                logger.warning("Database not read, listing known stores: %s", e)
+            else:
+                for name in {*names, *self.stores}:
+                    self._sync_from_database(name)
         return self.stores.copy()
 
     def delete_store(self, store_name: str) -> Dict[str, Any]:
@@ -226,31 +259,96 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
                 logger.error("Failed to delete store '%s': %s", store_name, e)
                 return {"status": "error", "message": str(e)}
 
-        del self.stores[store_name]
-        if self._metadata_store:
-            self._metadata_store.delete_store(store_name)
-        self._local_store_docs.pop(store_name, None)
-        self._atom_store_docs.pop(store_name, None)
-        self._bm25_indices.pop(store_name, None)
-        self._bm25_dirty.discard(store_name)
-        if self.vector_store:
-            self.vector_store.delete_store(store_name)
-        # Remove persisted snapshot
-        if self._persistence:
-            self._persistence.delete_store(store_name)
+        with self._save_lock, self._index_lock:
+            if self._database:
+                self._database.delete_store(store_name)
+            self._forget_store(store_name)
+            if self.vector_store:
+                self.vector_store.delete_store(store_name)
+            # Remove persisted snapshot
+            if self._persistence:
+                self._persistence.delete_store(store_name)
         logger.info("Deleted local store: %s", store_name)
         return {"status": "success", "store": store_name}
 
+    def _forget_store(self, store_name: str) -> None:
+        """Remove a store from memory."""
+        with self._index_lock:
+            for doc in self._local_store_docs.pop(store_name, []):
+                self.chronos_grid.remove_essence(doc.get("uri"))
+            for uri in self._atom_store_docs.pop(store_name, {}):
+                self.chronos_grid.remove_essence(uri)
+            self.stores.pop(store_name, None)
+            self._bm25_indices.pop(store_name, None)
+            self._bm25_counts.pop(store_name, None)
+            self._doc_positions.pop(store_name, None)
+            self._bm25_dirty.discard(store_name)
+            self._db_revisions.pop(store_name, None)
+            self._db_ids.pop(store_name, None)
+
+    def _remove_chunks(self, store_name: str, uri: str) -> None:
+        """Remove the chunks of one document from memory."""
+        atoms = self._atom_store_docs.setdefault(store_name, {})
+        for old in [u for u in atoms if u.startswith(f"{uri}#")]:
+            del atoms[old]
+            self.chronos_grid.remove_essence(old)
+
+    def _sync_from_database(self, store_name: str) -> None:
+        """Load what changed in a store: saved before a restart or by another server.
+
+        If the database does not answer, what is in memory stays in use.
+        """
+        if not self._database:
+            return
+        with self._index_lock:
+            try:
+                revision = self._database.revision(store_name)
+                if revision is None:
+                    if store_name in self.stores:
+                        self._forget_store(store_name)
+                    return
+                if self._db_revisions.get(store_name) == revision:
+                    return
+                known = self._db_ids.get(store_name, {})
+                ids = self._database.doc_ids(store_name)
+                changed = [i for uri, i in ids.items() if known.get(uri) != i]
+                docs = self._database.get_docs(store_name, changed) if changed else []
+            except Exception as e:
+                logger.warning("Database not read, using what is in memory: %s", e)
+                return
+            self.stores.setdefault(store_name, f"local://{store_name}")
+            stale = {d["uri"] for d in docs} | (known.keys() - ids.keys())
+            for uri in stale:
+                self._remove_chunks(store_name, uri)
+                self.chronos_grid.remove_essence(uri)
+            in_memory = self._local_store_docs.setdefault(store_name, [])
+            in_memory[:] = [d for d in in_memory if d.get("uri") not in stale]
+            for doc in docs:
+                del doc["id"]
+                self._restore_store_atoms(store_name, doc.pop("atoms"))
+            self._restore_store_docs(store_name, docs)
+            self._db_ids[store_name] = ids
+            self._db_revisions[store_name] = revision
+            self._bm25_dirty.add(store_name)
+
     # ── Persistence helpers ────────────────────────────────────────────────────
 
-    def _inject_into_chronos(self, uri: str, doc: Dict[str, Any]) -> None:
+    def _inject_into_chronos(
+        self, uri: str, doc: Dict[str, Any], store_name: str = ""
+    ) -> None:
         """Generate embedding for doc content and inject into ChronosGrid."""
         content = (doc.get("content") or "")[:2000]
         if not content:
             return
         vec = self.embedding_generator.generate(content)
         if uri:
-            self.chronos_grid.inject_essence(uri, doc, vec)
+            essence = {
+                "file_name": doc.get("title", ""),
+                "store": store_name,
+                "uri": uri,
+                **(doc.get("metadata") or {}),
+            }
+            self.chronos_grid.inject_essence(uri, essence, vec)
 
     def _restore_store_docs(self, store_name: str, docs: List[Dict[str, Any]]) -> int:
         """Merge persisted docs into _local_store_docs; return count added."""
@@ -263,7 +361,7 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
                 existing.append(doc)
                 existing_uris.add(uri)
                 resolved_uri = uri or doc.get("metadata", {}).get("file_path", "")
-                self._inject_into_chronos(resolved_uri, doc)
+                self._inject_into_chronos(resolved_uri, doc, store_name)
                 added += 1
         return added
 
@@ -274,7 +372,7 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
         for atom_uri, atom in atoms.items():
             if atom_uri not in atom_map:
                 atom_map[atom_uri] = atom
-                self._inject_into_chronos(atom_uri, atom)
+                self._inject_into_chronos(atom_uri, atom, store_name)
                 added += 1
         return added
 
@@ -289,7 +387,7 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
         total_restored = 0
         for store_name in self._persistence.list_persisted_stores():
             docs, atoms = self._persistence.load_store(store_name)
-            if not docs and not atoms:
+            if not self._persistence.has_store(store_name):  # unreadable, set aside
                 continue
 
             if store_name not in self.stores:
@@ -307,13 +405,21 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
             )
         return total_restored
 
-    def _snapshot_store(self, store_name: str) -> None:
-        """Persist current state of one store. Called after each upload."""
+    def _snapshot_store(self, store_name: str) -> Optional[bool]:
+        """
+        Persist current state of one store. Called after each upload.
+
+        Returns None if persistence is off, else whether the store was saved.
+        """
         if not self._persistence or self._use_native_client:
-            return
-        docs = self._local_store_docs.get(store_name, [])
-        atoms = self._atom_store_docs.get(store_name, {})
-        self._persistence.save_store(store_name, docs, atoms)
+            return None
+        with self._save_lock:
+            with self._index_lock:
+                if store_name not in self.stores:  # deleted meanwhile
+                    return None
+                docs = list(self._local_store_docs.get(store_name, []))
+                atoms = dict(self._atom_store_docs.get(store_name, {}))
+            return self._persistence.save_store(store_name, docs, atoms)
 
     def get_metrics(self) -> Dict[str, Any]:
         """Return metrics from all engine components."""

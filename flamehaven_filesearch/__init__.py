@@ -2,11 +2,10 @@
 FLAMEHAVEN FileSearch
 =====================
 
-Open source semantic document search powered by Google Gemini
-Fast, simple, and transparent file search for developers
+Self-hosted document search with optional answers by a language model
 """
 
-__version__ = "1.6.5"
+__version__ = "1.7.0"
 __author__ = "FLAMEHAVEN"
 __license__ = "MIT"
 

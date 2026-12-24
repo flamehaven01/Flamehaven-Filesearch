@@ -55,7 +55,7 @@
           </div>
           <div class="flex flex-col">
             <span class="text-text-main-dark text-base font-bold">Filesearch Ops</span>
-            <span class="text-text-secondary-dark text-xs">v1.6.5</span>
+            <span class="text-text-secondary-dark text-xs">v1.7.0</span>
           </div>
         </div>
         <nav class="flex flex-col gap-1 mt-2">
@@ -236,8 +236,8 @@
           setText("hitRate", total > 0 ? `${hitPct.toFixed(1)}%` : "n/a");
           setBar("bar-hit", hitPct);
           setText("keysCached", sc.current_size ?? "--");
-          setText("ttlSeconds", sc.ttl ?? data.config?.cache_ttl_sec ?? "--");
-          setText("cacheBackend", data.config?.cache_backend ?? "--");
+          setText("ttlSeconds", sc.ttl_seconds ?? data.config?.cache_ttl_sec ?? "--");
+          setText("cacheBackend", sc.backend ?? "--");
           setText("hits-count", hits);
           setText("misses-count", misses);
           setBar("bar-hits", total > 0 ? (hits / total * 100) : 0);

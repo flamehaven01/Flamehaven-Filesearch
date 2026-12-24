@@ -319,20 +319,7 @@ class TestUsageTracking:
 
     def test_get_usage_stats(self, client, admin_key, key_manager):
         """Test retrieving usage statistics"""
-        # Create a test key
-        key_id, plain_key = key_manager.generate_key(user_id="admin", name="Test Key")
-
-        # Log some usage
-        key_manager.log_usage(
-            api_key_id=key_id,
-            request_id="test-request-1",
-            endpoint="/api/search",
-            method="POST",
-            status_code=200,
-            duration_ms=100,
-        )
-
-        # Get usage stats
+        # Counting is covered in test_usage_limits.py
         response = client.get(
             "/api/admin/usage",
             headers={"Authorization": f"Bearer {admin_key}"},

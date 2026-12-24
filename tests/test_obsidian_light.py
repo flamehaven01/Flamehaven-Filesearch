@@ -238,17 +238,14 @@ def test_semantic_rerank_penalizes_external_reference_folder(
     internal_uri = f"local://vault/{quote(str(internal_path.resolve()), safe='')}"
     external_uri = f"local://vault/{quote(str(external_path.resolve()), safe='')}"
 
-    offline_obsidian_searcher._active_query_for_semantic_rerank = (
-        "AI identity experiment"
-    )
     ranked = offline_obsidian_searcher._collect_sem_ranked(
         "vault",
         [
             ({"uri": external_uri}, 0.91),
             ({"uri": internal_uri}, 0.88),
         ],
+        "AI identity experiment",
     )
-    offline_obsidian_searcher._active_query_for_semantic_rerank = ""
 
     assert ranked[0]["id"] == internal_uri
 

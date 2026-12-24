@@ -1,5 +1,5 @@
 """
-Admin Dashboard for FLAMEHAVEN FileSearch v1.2.0
+Admin Dashboard for FLAMEHAVEN FileSearch
 
 Provides web UI for:
 - API key management (create, list, revoke)
@@ -10,11 +10,14 @@ Provides web UI for:
 
 import logging
 from datetime import datetime, timezone
+from html import escape
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
 
+from . import __version__
 from .auth import get_key_manager
+from .usage_tracker import get_usage_tracker
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +80,7 @@ async def dashboard(request: Request):
 
     key_manager = get_key_manager()
     keys = key_manager.list_keys(user_id)
-    stats = key_manager.get_usage_stats(user_id=user_id, days=7)
+    stats = get_usage_tracker().get_usage_by_keys([key.id for key in keys], days=7)
 
     # Format timestamps
     now = datetime.now(timezone.utc)
@@ -125,13 +128,13 @@ async def dashboard(request: Request):
             row = (
                 "<tr>"
                 f'<td><code style="{code_style}">{k["id"]}</code>'
-                f'<br><small>{k["name"]}</small></td>'
+                f'<br><small>{escape(k["name"])}</small></td>'
                 f'<td><span class="badge badge-{k["is_active"].lower()}">'
                 f'{k["is_active"]}</span></td>'
                 f'<td>{k["created_at"]}</td>'
                 f'<td>{k["last_used"]}</td>'
                 f'<td>{k["rate_limit"]}/min</td>'
-                f'<td><small>{k["permissions"]}</small></td>'
+                f'<td><small>{escape(k["permissions"])}</small></td>'
                 f'<td><button class="btn-danger" onclick="{button_onclick}">'
                 f"Revoke</button></td>"
                 "</tr>"
@@ -298,7 +301,7 @@ async def dashboard(request: Request):
         <header>
             <div class="container">
                 <h1>🔥 FLAMEHAVEN FileSearch</h1>
-                <p>Admin Dashboard • v1.2.0</p>
+                <p>Admin Dashboard • v{__version__}</p>
             </div>
         </header>
 
@@ -330,7 +333,7 @@ async def dashboard(request: Request):
                 <div class="card">
                     <div class="stat-label">User ID</div>
                     <div class="stat-value" style="{stat_16_break}">
-                        {user_id[:20]}
+                        {escape(user_id[:20])}
                     </div>
                 </div>
             </div>
@@ -363,7 +366,7 @@ async def dashboard(request: Request):
                         (
                             lambda e, c: (
                                 f'<div class="endpoint-bar">'
-                                f'<div class="endpoint-name">{e}</div>'
+                                f'<div class="endpoint-name">{escape(e)}</div>'
                                 f'<div class="bar">'
                                 f'<div class="bar-fill" '
                                 f'style="width: '
@@ -393,14 +396,12 @@ async def dashboard(request: Request):
                         Revoke API key</li>
                     <li><code>GET /api/admin/usage</code> -
                         Get usage statistics</li>
-                    <li><code>POST /api/admin/batch-search</code> -
-                        Batch search (v1.2.0)</li>
                 </ul>
             </div>
         </div>
 
         <footer>
-            <p>FLAMEHAVEN FileSearch v1.2.0 •
+            <p>FLAMEHAVEN FileSearch v{__version__} •
               Last updated: {datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")}</p>
         </footer>
 
@@ -414,7 +415,7 @@ async def dashboard(request: Request):
                         method: 'DELETE',
                         headers: {{
                             'Authorization':
-                                `Bearer ${{localStorage.getItem('admin_token')}}`
+                                `Bearer ${{localStorage.getItem('fh_bearer_token')}}`
                         }}
                     }})
                     .then(r => r.json())
@@ -464,10 +465,9 @@ async def health_check_page(request: Request):
         <h1>FLAMEHAVEN FileSearch - Health Check</h1>
         <p>Timestamp: """
         + datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-        + """Z</p>
+        + """</p>
         <p class="status-ok">[OK] Admin dashboard is operational</p>
         <p class="status-ok">[OK] API key management enabled</p>
-        <p class="status-ok">[OK] Audit logging active</p>
         <p><a href="/admin/dashboard">← Back to Dashboard</a></p>
     </body>
     </html>

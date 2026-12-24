@@ -7,7 +7,94 @@ Adapted to use string URIs as doc IDs for cross-list fusion.
 import math
 import re
 from collections import Counter, defaultdict
-from typing import Any, Dict, List
+from functools import lru_cache
+from typing import Any, Dict, List, Optional
+
+
+# Korean particles, attached to the word before them: longer ones, one syllable
+# ones, and those of the latter that rarely end a word of two syllables
+_PARTICLES_2 = (
+    "\uc5d0\uc11c",
+    "\uc73c\ub85c",
+    "\uc5d0\uac8c",
+    "\ubd80\ud130",
+    "\uae4c\uc9c0",
+    "\ucc98\ub7fc",
+    "\ubcf4\ub2e4",
+    "\ud55c\ud14c",
+)
+_PARTICLES_1 = tuple(
+    "\uc740\ub294\uc744\ub97c\uc774\uac00\uc758" "\uc5d0\ub85c\uc640\uacfc\ub3c4\ub9cc"
+)
+_PARTICLES_1_SHORT = _PARTICLES_1[:4]
+# "is", "do you" and the like at the end of a sentence
+_ENDINGS = (
+    "\uc785\ub2c8\ub2e4",
+    "\uc2b5\ub2c8\ub2e4",
+    "\uc774\uc5d0\uc694",
+    "\uc608\uc694",
+    "\uc778\uac00\uc694",
+    "\uc778\ub370",
+    "\uc774\uba74",
+    "\ub098\uc694",
+)
+# A noun made into a verb with "do" or "become": the noun is what counts
+_VERB = re.compile(
+    "(.{2,}?)[\ud558\ud574\ud588\ud560\ud55c\ud569"
+    "\ub418\ub3fc\ub41c\ub420\ub429\ub410].*"
+)
+
+
+def _without_particle(word: str) -> str:
+    """The same word for "receipt" and "receipt is"; questions and documents alike.
+
+    Empty if there is nothing but a particle, as after a Latin name.
+    """
+    if word in _PARTICLES_1 or word in _PARTICLES_2:
+        return ""
+    if len(word) > 3 and word.endswith(_PARTICLES_2):
+        return _without_particle(word[:-2])
+    if len(word) > 2 and word.endswith(_PARTICLES_1):
+        return _without_particle(word[:-1])
+    if len(word) == 2 and word.endswith(_PARTICLES_1_SHORT):
+        return word[:-1]
+    return word
+
+
+def _korean_stem(word: str) -> str:
+    for ending in _ENDINGS:
+        if word.endswith(ending) and len(word) > len(ending) + 1:
+            word = word[: -len(ending)]
+            break
+    verb = _VERB.fullmatch(word)
+    return _without_particle(verb.group(1) if verb else word)
+
+
+def _english_stem(word: str) -> str:
+    """The same for "change", "changes", "changed" and "changing"."""
+    if word.endswith("ies") and len(word) > 4:
+        word = word[:-3] + "y"
+    elif word.endswith(("sses", "xes", "ches", "shes")):
+        word = word[:-2]
+    elif word.endswith("s") and not word.endswith(("ss", "us", "is")):
+        word = word[:-1]
+    for ending in ("ing", "ed"):
+        start = word[: -len(ending)]
+        if word.endswith(ending) and len(start) > 2 and re.search("[aeiouy]", start):
+            double = start[-1] == start[-2] and start[-1] not in "ls"
+            word = start[:-1] if double else start
+            break
+    return word[:-1] if word.endswith("e") and len(word) > 4 else word
+
+
+@lru_cache(maxsize=65536)
+def _stem(word: str) -> str:
+    """What questions and documents are compared by; empty for a mere particle."""
+    if word >= "\uac00":
+        return _korean_stem(word)
+    if len(word) > 3 and word.isalpha():
+        return _english_stem(word)
+    return word
 
 
 class BM25:
@@ -23,39 +110,49 @@ class BM25:
         self.avgdl: float = 0.0
         self.doc_freqs: List[Counter] = []
         self.doc_len: List[int] = []
+        self.doc_count: Counter = Counter()  # documents that have a word
         self.idf: Dict[str, float] = {}
 
     @staticmethod
     def _tokenize(text: str) -> List[str]:
         # Korean (\uac00-\ud7a3) + English + digits; lowercase
-        return re.findall(r"[a-z0-9\uac00-\ud7a3]+", text.lower())
+        words = re.findall(r"[a-z0-9]+|[\uac00-\ud7a3]+", text.lower())
+        return [stem for stem in map(_stem, words) if stem]
+
+    @classmethod
+    def count_terms(cls, text: str) -> Counter:
+        return Counter(cls._tokenize(text))
 
     def fit(self, corpus: List[str]) -> None:
-        self.corpus_size = len(corpus)
-        tokenized = [self._tokenize(doc) for doc in corpus]
-        self.doc_len = [len(d) for d in tokenized]
+        self.fit_counts([self.count_terms(doc) for doc in corpus])
+
+    def fit_counts(self, doc_freqs: List[Counter]) -> None:
+        """Like fit(), from the count_terms() of each document."""
+        self.corpus_size = len(doc_freqs)
+        self.doc_freqs = doc_freqs
+        self.doc_len = [sum(freqs.values()) for freqs in doc_freqs]
         self.avgdl = sum(self.doc_len) / self.corpus_size if self.corpus_size else 0.0
 
-        df: Dict[str, int] = defaultdict(int)
-        self.doc_freqs = []
-        for doc in tokenized:
-            self.doc_freqs.append(Counter(doc))
-            for tok in set(doc):
-                df[tok] += 1
+        self.doc_count = Counter()
+        for freqs in doc_freqs:
+            self.doc_count.update(freqs.keys())
 
         n = self.corpus_size
         self.idf = {
             tok: math.log((n - freq + 0.5) / (freq + 0.5) + 1)
-            for tok, freq in df.items()
+            for tok, freq in self.doc_count.items()
         }
 
     def score(self, query: str, doc_id: int) -> float:
+        return self._score_terms(self._tokenize(query), doc_id)
+
+    def _score_terms(self, terms: List[str], doc_id: int) -> float:
         if doc_id >= len(self.doc_freqs) or not self.avgdl:
             return 0.0
         tf_map = self.doc_freqs[doc_id]
         dl = self.doc_len[doc_id]
         s = 0.0
-        for tok in self._tokenize(query):
+        for tok in terms:
             if tok not in tf_map:
                 continue
             tf = tf_map[tok]
@@ -66,10 +163,13 @@ class BM25:
         return s
 
     def search(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
+        terms = [tok for tok in self._tokenize(query) if tok in self.idf]
+        candidates = {
+            i for tok in set(terms) for i, f in enumerate(self.doc_freqs) if tok in f
+        }
         scores = [
-            {"id": i, "score": self.score(query, i)} for i in range(self.corpus_size)
+            {"id": i, "score": self._score_terms(terms, i)} for i in sorted(candidates)
         ]
-        scores = [s for s in scores if s["score"] > 0]
         scores.sort(key=lambda x: x["score"], reverse=True)
         return scores[:top_k]
 
@@ -78,17 +178,18 @@ def reciprocal_rank_fusion(
     results_list: List[List[Dict[str, Any]]],
     k: int = 60,
     top_k: int = 5,
+    weights: Optional[List[float]] = None,
 ) -> List[Dict[str, Any]]:
     """
-    RRF(d) = sum(1 / (k + rank)) across all result lists.
+    RRF(d) = sum(weight / (k + rank)) across all result lists; weights default to 1.
     Doc IDs can be any hashable type (int or str URI).
     """
     rrf: Dict[Any, float] = defaultdict(float)
     first_seen: Dict[Any, Dict] = {}
-    for ranked in results_list:
+    for ranked, weight in zip(results_list, weights or [1.0] * len(results_list)):
         for rank, item in enumerate(ranked, start=1):
             doc_id = item["id"]
-            rrf[doc_id] += 1.0 / (k + rank)
+            rrf[doc_id] += weight / (k + rank)
             first_seen.setdefault(doc_id, item)
     fused = sorted(rrf.items(), key=lambda x: x[1], reverse=True)
     out = []

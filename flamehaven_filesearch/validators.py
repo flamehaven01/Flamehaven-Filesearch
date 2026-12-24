@@ -455,11 +455,6 @@ class MimeTypeValidator:
         # Check default allowed list
         return mime_type in cls.ALLOWED_MIME_TYPES
 
-    @classmethod
-    def get_allowed_types(cls) -> List[str]:
-        """Get list of allowed MIME types"""
-        return cls.ALLOWED_MIME_TYPES.copy()
-
 
 class ImageValidator:
     """Validator for image MIME types"""

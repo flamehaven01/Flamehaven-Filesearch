@@ -12,7 +12,9 @@ Design principles:
   • Zero new dependencies (stdlib json + optional numpy for vectors)
   • Save after each upload (append-safe, atomic rename on POSIX)
   • Load on startup: restore docs → regenerate embeddings → refill ChronosGrid
-  • No lock files — single-process use case (FAS is single-worker by default)
+  • No lock files — single-process use case (run one worker: with more, each
+    process overwrites what the others saved)
+  • A snapshot that cannot be read is renamed, never overwritten
 
 Usage:
     Set in .env:
@@ -26,7 +28,9 @@ Usage:
 File layout:
     {PERSIST_PATH}/
         stores/
-            {store_name}_docs.json     # list of main docs + chunk atoms
+            {store_name}_docs.json     # list of main docs + chunk atoms;
+                                        # characters unsafe in
+                                        # file names are %XX-encoded
         meta.json                       # store registry + schema version
 """
 
@@ -37,10 +41,15 @@ import shutil
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import unquote
 
 logger = logging.getLogger(__name__)
 
 _SCHEMA_VERSION = 1
+_SUFFIX = "_docs.json"
+# Characters that end or change a file name on Linux or Windows
+_UNSAFE_CHARS = {ord(c): f"%{ord(c):02X}" for c in '%/\\:*?"<>|'}
+_UNSAFE_CHARS.update({code: f"%{code:02X}" for code in range(32)})
 
 
 class FlamehavenPersistence:
@@ -48,14 +57,26 @@ class FlamehavenPersistence:
     Snapshot-based persistence for FAS in-memory store.
 
     Thread safety: not thread-safe (FAS uses single worker by default).
-    For multi-worker setups, use the PostgreSQL backend instead.
+    For several servers, use the PostgreSQL backend instead.
     """
 
     def __init__(self, persist_path: str):
         self.root = Path(persist_path).expanduser().resolve()
         self._stores_dir = self.root / "stores"
         self._stores_dir.mkdir(parents=True, exist_ok=True)
+        for path in self._stores_dir.glob(f"*{_SUFFIX}"):
+            if path != self._store_file(self._store_name(path)):
+                # saved before names were encoded: the file name is the store name
+                path.replace(self._store_file(path.name[: -len(_SUFFIX)]))
         logger.info("[Persist] Root: %s", self.root)
+
+    def _store_file(self, store_name: str) -> Path:
+        """Snapshot path of a store, always directly inside the stores folder."""
+        return self._stores_dir / f"{store_name.translate(_UNSAFE_CHARS)}{_SUFFIX}"
+
+    @staticmethod
+    def _store_name(path: Path) -> str:
+        return unquote(path.name[: -len(_SUFFIX)])
 
     # ── Save ──────────────────────────────────────────────────────────────────
 
@@ -64,13 +85,14 @@ class FlamehavenPersistence:
         store_name: str,
         docs: List[Dict[str, Any]],
         atoms: Dict[str, Dict[str, Any]],
-    ) -> None:
+    ) -> bool:
         """
         Snapshot docs + chunk atoms for one store to JSON.
 
         Uses atomic write (temp file + rename) where supported.
+        Returns False if the snapshot could not be written.
         """
-        target = self._stores_dir / f"{store_name}_docs.json"
+        target = self._store_file(store_name)
         tmp = target.with_suffix(".json.tmp")
         payload = {
             "schema_version": _SCHEMA_VERSION,
@@ -83,7 +105,10 @@ class FlamehavenPersistence:
         }
         try:
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(payload, f, ensure_ascii=False, default=_json_default)
+                # dumps() uses the C encoder, dump() does not
+                f.write(json.dumps(payload, ensure_ascii=False, default=_json_default))
+                f.flush()
+                os.fsync(f.fileno())
             # Atomic rename (POSIX) / best-effort on Windows
             try:
                 os.replace(tmp, target)
@@ -95,10 +120,12 @@ class FlamehavenPersistence:
                 len(docs),
                 len(atoms),
             )
+            return True
         except Exception as exc:
-            logger.warning("[Persist] Failed to save store '%s': %s", store_name, exc)
+            logger.error("[Persist] Failed to save store '%s': %s", store_name, exc)
             if tmp.exists():
-                tmp.unlink(missing_ok=True)
+                tmp.unlink()
+            return False
 
     # ── Load ──────────────────────────────────────────────────────────────────
 
@@ -108,9 +135,10 @@ class FlamehavenPersistence:
         """
         Load persisted docs + atoms for one store.
 
-        Returns ([], {}) if no snapshot exists or on parse error.
+        Returns ([], {}) if no snapshot exists. Also if it cannot be read: the
+        file is then renamed so that the next save does not overwrite it.
         """
-        target = self._stores_dir / f"{store_name}_docs.json"
+        target = self._store_file(store_name)
         if not target.exists():
             return [], {}
         try:
@@ -118,13 +146,9 @@ class FlamehavenPersistence:
                 payload = json.load(f)
             version = payload.get("schema_version", 0)
             if version != _SCHEMA_VERSION:
-                logger.warning(
-                    "[Persist] Store '%s' schema v%d != expected v%d — skipping",
-                    store_name,
-                    version,
-                    _SCHEMA_VERSION,
+                raise ValueError(
+                    f"schema version {version}, expected {_SCHEMA_VERSION}"
                 )
-                return [], {}
             docs = payload.get("docs") or []
             atoms = payload.get("atoms") or {}
             logger.info(
@@ -135,24 +159,33 @@ class FlamehavenPersistence:
             )
             return docs, atoms
         except Exception as exc:
-            logger.warning("[Persist] Failed to load store '%s': %s", store_name, exc)
+            kept = target.with_name(f"{target.name}.unreadable-{time.time_ns()}")
+            target.replace(kept)
+            logger.error(
+                "[Persist] Store '%s' was NOT loaded: %s. Its file is kept as %s",
+                store_name,
+                exc,
+                kept,
+            )
             return [], {}
 
     # ── Discovery ─────────────────────────────────────────────────────────────
 
+    def has_store(self, store_name: str) -> bool:
+        """Whether there is a snapshot of this store."""
+        return self._store_file(store_name).exists()
+
     def list_persisted_stores(self) -> List[str]:
         """Return names of all stores with persisted snapshots."""
-        suffix = "_docs"
         return [
-            p.stem[: -len(suffix)] if p.stem.endswith(suffix) else p.stem
-            for p in sorted(self._stores_dir.glob("*_docs.json"))
+            self._store_name(p) for p in sorted(self._stores_dir.glob(f"*{_SUFFIX}"))
         ]
 
     # ── Delete ────────────────────────────────────────────────────────────────
 
     def delete_store(self, store_name: str) -> bool:
         """Remove persisted snapshot for a store. Returns True if file existed."""
-        target = self._stores_dir / f"{store_name}_docs.json"
+        target = self._store_file(store_name)
         if target.exists():
             try:
                 target.unlink()

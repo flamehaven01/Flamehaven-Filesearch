@@ -105,7 +105,6 @@ def test_flamehaven_remote_client_flow(monkeypatch, tmp_path):
     monkeypatch.setattr(
         core_module, "google_genai", SimpleNamespace(Client=FakeClient), raising=False
     )
-    monkeypatch.setattr(core_module, "google_genai_types", fake_types, raising=False)
     monkeypatch.setattr(
         _search_cloud_module, "_google_genai_types", fake_types, raising=False
     )
