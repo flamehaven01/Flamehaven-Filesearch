@@ -218,6 +218,7 @@ engine/
   context_extractor.py — RAG chunk context window extractor
   text_chunker.py      — Structure-aware + token-aware RAG chunker (stdlib only)
   hybrid_search.py     — BM25 + fusion with the vector ranking
+  sections.py          — Sections of papers: abstract, conclusion, ...
   knowledge_atom.py    — Chunk-level atom indexing with fragment URIs
   embedding_generator.py   — DSP v3.0 vectorizer
   chronos_grid.py      — Vector index + metadata store

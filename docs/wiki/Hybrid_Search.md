@@ -170,6 +170,32 @@ search(query, search_mode="hybrid")
 
 ---
 
+## Sections of a Paper
+
+Implemented in `engine/sections.py`, for all search modes.
+
+"What is the conclusion of the paper on X?" shares no word with the conclusion itself.
+When a question names a section and a paper, study, report, article or thesis, and nothing
+else but words of the title, the answer is that section of the first document, up to 800
+characters. A language model gets up to 1,200.
+
+| Section | Words in the question |
+|---|---|
+| Abstract | abstract, summary, summarize |
+| Methods | method, methodology |
+| Results | results, findings |
+| Limitations | limitations |
+| Future work | future work, research or directions |
+| Conclusion | conclusion, conclude, takeaway |
+
+The Korean words work the same way. Sections are found by their headings: numbered, in
+Markdown, in bold, or plain on a line of their own. Without such a heading, or when the
+question asks for more ("Which method does the paper use for fog?"), the passage with the
+words of the question is shown as before. How often it works:
+[Benchmarks.md](Benchmarks.md#sections-of-papers).
+
+---
+
 ## Quality Gate & Meta-Learner
 
 Implemented in `engine/quality_gate.py`. Zero new dependencies

@@ -75,6 +75,23 @@ In v1.6.5 the mark was on most results, right or wrong. Now it can be used to sa
 
 In Korean, `low_confidence` is now on fewer right answers (3% instead of 33% when nouns are written together), but also on fewer questions about something else: 75 instead of 84 of 95 in the store with the Wikipedia paragraphs, because words are also found inside longer ones.
 
+### Sections of papers
+
+Real papers and reports that have the section, asked for by their title in `hybrid` search.
+Counted is whether the answer shows text of that section.
+
+| Question | Papers | Without | With |
+|---|---|---|---|
+| Summarize the paper ... | 60 | 85% | 95% |
+| What is the conclusion of the paper ...? | 66 | 23% | 88% |
+| What does the paper ... conclude? | 66 | 3% | 88% |
+| What are the results of the paper ...? | 33 | 3% | 79% |
+| What is the method of the paper ...? | 27 | 11% | 89% |
+| What are the limitations of the paper ...? | 13 | 8% | 85% |
+
+"Without" is the same version just before this was added. The papers are private, so this
+is not in `benchmarks/`.
+
 ## Speed
 
 1,000 made-up documents of about 200 words, `PERSIST_PATH` set, called from Python. Middle value of three runs:

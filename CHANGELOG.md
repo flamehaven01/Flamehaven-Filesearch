@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not have, in any form. `low_confidence` marks half of the questions whose topic is
   in the documents but whose answer is not; this names the gap in 13 of 14. It is also on
   the search page of the dashboard.
+- **A question about a part of a paper is answered with that part.** "What is the
+  conclusion of the paper on X?" now shows the conclusion, found by its heading: in 88% of
+  66 real papers, before in 23%. Also abstract, methods, results, limitations and future
+  work, in English and Korean. A language model gets that section as well
+  ([Hybrid_Search.md](docs/wiki/Hybrid_Search.md#sections-of-a-paper)).
 
 ### Changed
 
