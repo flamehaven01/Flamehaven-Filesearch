@@ -10,7 +10,7 @@ Versioned documentation for `Flamehaven-Filesearch`.
 | [Architecture](Architecture.md) | System layers, ingestion flow, retrieval flow, storage layout |
 | [Configuration](Configuration.md) | Environment variables, config fields, provider/backend options |
 | [Document Parsing](Document_Parsing.md) | Supported formats and extraction behavior |
-| [Hybrid Search](Hybrid_Search.md) | BM25, semantic retrieval, RRF, KnowledgeAtom flow |
+| [Hybrid Search](Hybrid_Search.md) | BM25, semantic retrieval, their fusion, KnowledgeAtom flow |
 | [Built-in vectors](Gravitas_DSP_Engine.md) | What they can do and what not |
 | [Benchmarks](Benchmarks.md) | Accuracy, speed, attacks, and how to repeat them |
 | [Security](../../SECURITY.md) | What is protected and what is not |

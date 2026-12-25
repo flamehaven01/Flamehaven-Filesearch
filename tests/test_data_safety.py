@@ -257,9 +257,9 @@ class TestVectorsAfterRestart:
         computed = []
         real = EmbeddingGenerator.generate
 
-        def generate(self, text, lang=None):
+        def generate(self, text, importance=None):
             computed.append(text)
-            return real(self, text, lang)
+            return real(self, text, importance)
 
         with monkeypatch.context() as m:
             m.setattr(EmbeddingGenerator, "generate", generate)
@@ -281,12 +281,23 @@ class TestVectorsAfterRestart:
         assert computed == []
         assert self._found(fs) == before
 
-    @pytest.mark.parametrize("damage", ["missing", "cut off", "other model"])
+    def test_vectors_are_the_same_as_before(self, tmp_path):
+        """To the last bit: the file holds what the index in memory does."""
+        before = self._filled(tmp_path).chronos_grid
+        after = _open(tmp_path / "data").chronos_grid
+        for glyph, i in before._vector_index.items():
+            j = after._vector_index[glyph]
+            assert (before._vector_essences[i] == after._vector_essences[j]).all()
+
+    @pytest.mark.parametrize("damage", ["missing", "cut off", "other model", "v1.8.0"])
     def test_a_bad_file_only_costs_time(self, tmp_path, monkeypatch, damage):
         before = self._found(self._filled(tmp_path))
         path = self._file(tmp_path)
         if damage == "cut off":
             path.write_bytes(path.read_bytes()[:-10])
+        elif damage == "v1.8.0":  # four bytes a value, the same model
+            model = EmbeddingGenerator.MODEL_ID
+            path.rename(path.with_name(f"vectors-{model}.bin"))
         else:
             path.rename(path.with_name("vectors-other.bin"))
             if damage == "missing":
@@ -312,6 +323,6 @@ class TestVectorsAfterRestart:
         vector = EmbeddingGenerator().generate(text)
         digest = hashlib.sha256((vector * 1000).round().astype("<i4").tobytes())
         assert (EmbeddingGenerator.MODEL_ID, digest.hexdigest()[:16]) == (
-            "dsp2-512",
-            "7d5f60fe5971b0e8",
+            "dsp3-1000",
+            "754068989ccfe918",
         )

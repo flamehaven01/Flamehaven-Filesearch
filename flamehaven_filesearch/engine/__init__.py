@@ -5,7 +5,7 @@ Flamehaven Engine - Hyper-Speed Semantic Knowledge Engine
 from .chronos_grid import ChronosConfig, ChronosGrid, ChronosStats
 from .context_extractor import ContextConfig, ContextExtractor
 from .gravitas_pack import GravitasPacker
-from .hybrid_search import BM25, hybrid_search, reciprocal_rank_fusion
+from .hybrid_search import BM25, score_fusion
 from .intent_refiner import IntentRefiner, SearchIntent
 from .knowledge_atom import KnowledgeAtom, chunk_and_inject, inject_chunks
 from .obsidian_lite import (
@@ -32,7 +32,6 @@ __all__ = [
     "ContextConfig",
     "ContextExtractor",
     "GravitasPacker",
-    "hybrid_search",
     "IntentRefiner",
     "KnowledgeAtom",
     "chunk_and_inject",
@@ -41,7 +40,7 @@ __all__ = [
     "build_obsidian_chunks",
     "build_obsidian_embedding_text",
     "parse_obsidian_markdown",
-    "reciprocal_rank_fusion",
+    "score_fusion",
     "SearchIntent",
     "parse_cache_get",
     "parse_cache_put",

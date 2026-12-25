@@ -1,4 +1,4 @@
-# Hybrid Search: BM25 + RRF
+# Hybrid Search: BM25 + Vectors
 
 Implemented in `engine/hybrid_search.py` and `engine/knowledge_atom.py`.
 
@@ -6,12 +6,12 @@ Implemented in `engine/hybrid_search.py` and `engine/knowledge_atom.py`.
 
 ## Overview
 
-Hybrid search fuses two complementary retrieval signals via Reciprocal Rank Fusion (RRF):
+Hybrid search fuses two complementary retrieval signals into one:
 
 | Signal | Source | Strengths |
 |---|---|---|
 | **BM25** | `engine/hybrid_search.py` | Exact term match, Korean+English, fast |
-| **Semantic** | ChronosGrid (DSP v2.0) | Similar spelling: typos, word forms, compounds. No synonyms, no translation |
+| **Semantic** | ChronosGrid (DSP v3.0) | Similar spelling: typos, word forms, compounds. No synonyms, no translation |
 
 The fused ranked list is resolved to document dicts via stable URI lookup.
 
@@ -77,16 +77,20 @@ What is a word:
 
 ---
 
-## RRF Fusion
+## Fusion of the Two Rankings
 
 ```
-RRF(doc d) = sum over lists L of [ weight_L / (k + rank_L(d)) ]
+score(d) = sum over lists L of [ weight_L * score_L(d) / best score in L ]
 ```
 
-- `k = 60` (standard smoothing constant)
 - Weights: BM25 1.0, vectors 0.3. The vectors are hashes of words and parts of words,
   not of meaning. With equal weights the right document came first less often than
-  with BM25 alone (measured, see [Benchmarks](Benchmarks.md))
+  with BM25 alone.
+- Scores, not ranks: a document that BM25 finds far better than all others stays first.
+  Until v1.8.0 the ranks were added up (Reciprocal Rank Fusion). In 4,852 searches with
+  English and Korean questions, half of them with a typing error, the right document came
+  first 55 times where it did not before, and 30 times the other way round.
+- 20 passages are taken from the vectors and `max_sources * 2` (10) from BM25
 - Doc ID: stable URI string (works across both result lists)
 - Outputs top-k fused results, resolved to full doc dicts
 
@@ -103,7 +107,7 @@ Chunks shorter than 80 chars are dropped (noise filter).
 Each chunk atom is:
 - Embedded via `embedding_generator.generate(chunk_text)`
 - Injected into ChronosGrid for semantic retrieval
-- Registered in `_atom_store_docs` for URI lookup during RRF resolution
+- Registered in `_atom_store_docs` for URI lookup after the fusion
 
 This means hybrid search operates at chunk granularity — a query for a specific
 paragraph will surface that paragraph's atom, not just the parent file.
@@ -150,7 +154,7 @@ search(query, search_mode="hybrid")
           ├─ BM25.search(query, top_k=max_sources*2*bm25_multiplier)  → bm25_ranked
           ├─ sem_results → sem_ranked  (URI-keyed)
           │
-          ├─ reciprocal_rank_fusion([sem_ranked, bm25_ranked], k=60)
+          ├─ score_fusion([bm25_ranked, sem_ranked], [1.0, 0.3])
           │
           └─ [_get_doc_by_uri(uri) for each fused item]  → resolved_docs
               │
@@ -204,7 +208,7 @@ uncertain; now it is 9% ([Benchmarks.md](Benchmarks.md#accuracy)).
 | **FORGE** | 0.45 < confidence ≤ 0.75 | Augment with keyword-matched docs (fill gaps) |
 | **INHIBIT** | confidence ≤ 0.45 | Use the keyword ranking instead and judge it again; if it is not better, `low_confidence: true` |
 
-FORGE verdict: after RRF resolution, iterates over `docs` and appends any
+FORGE verdict: after the fusion, iterates over `docs` and appends any
 non-duplicate URI that produces a valid `_build_snippet()` hit, up to `max_sources`.
 
 After the search, whatever the verdict, `missing_words()` compares the question with the
@@ -244,7 +248,7 @@ No new config fields. Controlled by existing `Config`:
 
 | Field | Default | Effect |
 |---|---|---|
-| `max_sources` | 5 | Top-k for BM25 and RRF output |
+| `max_sources` | 5 | Number of results |
 | `vector_index_backend` | `"auto"` | Selects ChronosGrid or postgres for semantic leg |
 
 ---

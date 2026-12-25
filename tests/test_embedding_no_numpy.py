@@ -59,7 +59,7 @@ def _dot(a, b):
 
 def _assert_same(actual, expected):
     assert isinstance(actual, list)
-    assert len(actual) == len(expected) == 384
+    assert len(actual) == len(expected) == default_module.EmbeddingGenerator.VECTOR_DIM
     assert actual == pytest.approx([float(v) for v in expected], abs=1e-6)
 
 

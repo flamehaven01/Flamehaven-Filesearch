@@ -10,7 +10,7 @@ import re
 import time
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from .config import Config
 
@@ -176,6 +176,7 @@ class PostgresVectorStore(VectorStore):
         schema: str,
         table: str,
         vector_dim: int,
+        vector_model: Optional[str],
         hnsw_m: int,
         hnsw_ef_construction: int,
         hnsw_ef_search: int,
@@ -198,6 +199,7 @@ class PostgresVectorStore(VectorStore):
         self._schema = self._validate_identifier(schema) or "public"
         self._table = self._validate_identifier(table) or "flamehaven_vectors"
         self._vector_dim = int(vector_dim)
+        self._vector_model = vector_model
         self._hnsw_m = int(hnsw_m)
         self._hnsw_ef_construction = int(hnsw_ef_construction)
         self._hnsw_ef_search = int(hnsw_ef_search)
@@ -268,33 +270,65 @@ class PostgresVectorStore(VectorStore):
             conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
         with self._connect() as conn:
             conn.execute(f"CREATE SCHEMA IF NOT EXISTS {self._schema}")
-            conn.execute(
-                f"""
-                CREATE TABLE IF NOT EXISTS {self._schema}.{self._table} (
-                    id SERIAL PRIMARY KEY,
-                    store_name TEXT NOT NULL,
-                    glyph TEXT NOT NULL,
-                    essence JSONB,
-                    embedding vector({self._vector_dim}),
-                    created_at TIMESTAMP DEFAULT NOW(),
-                    UNIQUE (store_name, glyph)
-                )
-                """
+            if self._made_by(conn) is None:
+                self._create_table(conn)
+
+    def _create_table(self, conn: Any) -> None:
+        table = f"{self._schema}.{self._table}"
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS {table} (
+                id SERIAL PRIMARY KEY,
+                store_name TEXT NOT NULL,
+                glyph TEXT NOT NULL,
+                essence JSONB,
+                embedding vector({self._vector_dim}),
+                created_at TIMESTAMP DEFAULT NOW(),
+                UNIQUE (store_name, glyph)
             )
-            conn.execute(
-                f"""
-                CREATE INDEX IF NOT EXISTS {self._table}_store_idx
-                ON {self._schema}.{self._table}(store_name)
-                """
-            )
-            conn.execute(
-                f"""
-                CREATE INDEX IF NOT EXISTS {self._table}_hnsw_idx
-                ON {self._schema}.{self._table}
-                USING hnsw (embedding vector_cosine_ops)
-                WITH (m = {self._hnsw_m}, ef_construction = {self._hnsw_ef_construction})
-                """
-            )
+            """
+        )
+        conn.execute(
+            f"CREATE INDEX IF NOT EXISTS {self._table}_store_idx ON {table}(store_name)"
+        )
+        conn.execute(
+            f"""
+            CREATE INDEX IF NOT EXISTS {self._table}_hnsw_idx
+            ON {table} USING hnsw (embedding vector_cosine_ops)
+            WITH (m = {self._hnsw_m}, ef_construction = {self._hnsw_ef_construction})
+            """
+        )
+        if self._vector_model:
+            sql = self._psycopg.sql
+            comment = sql.SQL(f"COMMENT ON TABLE {table} IS {{}}")
+            conn.execute(comment.format(sql.Literal(self._vector_model)))
+
+    def _made_by(self, conn: Any) -> Optional[Tuple[int, Optional[str]]]:
+        """Length and model of the vectors in the table; None without a table."""
+        return conn.execute(
+            """
+            SELECT a.atttypmod, obj_description(a.attrelid, 'pg_class')
+            FROM pg_attribute a
+            WHERE a.attrelid = to_regclass(%s) AND a.attname = 'embedding'
+            """,
+            (f"{self._schema}.{self._table}",),
+        ).fetchone()
+
+    def outdated(self) -> bool:
+        """Whether the table holds vectors that new ones cannot be compared with."""
+        with self._connect() as conn:
+            dim, model = self._made_by(conn)
+        return dim != self._vector_dim or bool(model and model != self._vector_model)
+
+    def replace_all(
+        self, stores: Iterable[Tuple[str, List[Tuple[str, Any, Dict[str, Any]]]]]
+    ) -> None:
+        """Make the table anew from the rows of each store, or leave it as it is."""
+        with self._connect() as conn:
+            conn.execute(f"DROP TABLE {self._schema}.{self._table}")
+            self._create_table(conn)
+            for store_name, rows in stores:
+                self._insert(conn, store_name, rows)
 
     def ensure_store(self, name: str) -> None:
         if not name:
@@ -329,10 +363,6 @@ class PostgresVectorStore(VectorStore):
         uri: str,
         rows: List[Tuple[str, Any, Dict[str, Any]]],
     ) -> None:
-        values = [
-            (store_name, glyph, json.dumps(essence), self._prepare_vector(vector))
-            for glyph, vector, essence in rows
-        ]
         with self._connect() as conn:
             conn.execute(
                 f"""
@@ -341,17 +371,26 @@ class PostgresVectorStore(VectorStore):
                 """,
                 (store_name, uri, f"{uri}#"),
             )
-            with conn.cursor() as cursor:
-                cursor.executemany(
-                    f"""
-                    INSERT INTO {self._schema}.{self._table}
-                    (store_name, glyph, essence, embedding)
-                    VALUES (%s, %s, %s, %s::vector)
-                    ON CONFLICT (store_name, glyph) DO UPDATE
-                    SET essence = EXCLUDED.essence, embedding = EXCLUDED.embedding
-                    """,
-                    values,
-                )
+            self._insert(conn, store_name, rows)
+
+    def _insert(
+        self, conn: Any, store_name: str, rows: List[Tuple[str, Any, Dict[str, Any]]]
+    ) -> None:
+        values = [
+            (store_name, glyph, json.dumps(essence), self._prepare_vector(vector))
+            for glyph, vector, essence in rows
+        ]
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                f"""
+                INSERT INTO {self._schema}.{self._table}
+                (store_name, glyph, essence, embedding)
+                VALUES (%s, %s, %s, %s::vector)
+                ON CONFLICT (store_name, glyph) DO UPDATE
+                SET essence = EXCLUDED.essence, embedding = EXCLUDED.embedding
+                """,
+                values,
+            )
 
     def query(
         self, store_name: str, vector: Any, top_k: int = 5
@@ -554,6 +593,7 @@ class PostgresVectorStore(VectorStore):
 def create_vector_store(
     config: Optional[Config],
     vector_dim: int,
+    vector_model: Optional[str] = None,
 ) -> Optional[VectorStore]:
     config = config or Config.from_env()
     if config.vector_backend != "postgres":
@@ -565,6 +605,7 @@ def create_vector_store(
         schema=config.postgres_schema,
         table=config.vector_postgres_table,
         vector_dim=vector_dim,
+        vector_model=vector_model,
         hnsw_m=config.vector_hnsw_m,
         hnsw_ef_construction=config.vector_hnsw_ef_construction,
         hnsw_ef_search=config.vector_hnsw_ef_search,

@@ -235,6 +235,9 @@ _STOPWORDS: dict = {
     },
 }
 
+# Of all these languages together, for texts whose language is not known
+COMMON_WORDS = frozenset().union(*_STOPWORDS.values())
+
 # Languages that need character-level or CJK-specific segmentation
 _CJK_LANGS = {"zh", "zh-cn", "zh-tw"}
 

@@ -128,7 +128,7 @@ class TestEmbeddingGenerator:
 
         embedding = gen.generate("test query")
         assert embedding is not None
-        assert len(embedding) == 384
+        assert len(embedding) == gen.VECTOR_DIM
 
     def test_text_attuning(self):
         """Verify text normalization pipeline"""
@@ -138,9 +138,9 @@ class TestEmbeddingGenerator:
             ("Hello World", "hello world"),
             ("HELLO   WORLD", "hello world"),
             (
-                "A" * 600 + "more",
-                "a" * 512,
-            ),  # Max length check (512 is MAX_TEXT_LENGTH)
+                "A" * gen.MAX_TEXT_LENGTH + "more",
+                "a" * gen.MAX_TEXT_LENGTH,
+            ),
             ("  spaces  ", "spaces"),
         ]
 

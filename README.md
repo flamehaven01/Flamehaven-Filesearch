@@ -331,8 +331,8 @@ flowchart TD
         FP["FileParser\n+ BackendRegistry\n(34 formats)"]
         Cache["ParseCache\n(mtime-based)"]
         Chunker["TextChunker\n+ KnowledgeAtom\n(chunk atoms)"]
-        DSP["DSP v2.0\nEmbedding Generator\n(no model)"]
-        BM25["BM25 + RRF\nHybrid Search"]
+        DSP["DSP v3.0\nEmbedding Generator\n(no model)"]
+        BM25["BM25 + Vectors\nHybrid Search"]
         Scorer["SemanticScorer\n+ TypoCorrector"]
     end
 

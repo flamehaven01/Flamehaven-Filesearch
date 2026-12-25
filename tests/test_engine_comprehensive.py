@@ -44,37 +44,32 @@ class TestEmbeddingGeneratorExtended:
         gen = EmbeddingGenerator()
         vec = gen.generate("")
         assert vec is not None
-        assert len(vec) == 384
-
-    def test_generate_with_lang_param(self):
-        gen = EmbeddingGenerator()
-        vec = gen.generate("hello world", lang="en")
-        assert len(vec) == 384
+        assert len(vec) == EmbeddingGenerator.VECTOR_DIM
 
     def test_generate_cjk_auto_detect(self):
         gen = EmbeddingGenerator()
         vec = gen.generate("안녕하세요 세계")
-        assert len(vec) == 384
+        assert len(vec) == EmbeddingGenerator.VECTOR_DIM
 
     def test_generate_image_bytes_empty(self):
         gen = EmbeddingGenerator()
         vec = gen.generate_image_bytes(b"")
-        assert len(vec) == 384
+        assert len(vec) == EmbeddingGenerator.VECTOR_DIM
 
     def test_generate_image_bytes_data(self):
         gen = EmbeddingGenerator()
         vec = gen.generate_image_bytes(b"\x89PNG\r\n" + b"\x00" * 100)
-        assert len(vec) == 384
+        assert len(vec) == EmbeddingGenerator.VECTOR_DIM
 
     def test_generate_multimodal_no_image(self):
         gen = EmbeddingGenerator()
         vec = gen.generate_multimodal("some text", None, 0.7, 0.3)
-        assert len(vec) == 384
+        assert len(vec) == EmbeddingGenerator.VECTOR_DIM
 
     def test_generate_multimodal_with_image(self):
         gen = EmbeddingGenerator()
         vec = gen.generate_multimodal("some text", b"\x00" * 50, 0.7, 0.3)
-        assert len(vec) == 384
+        assert len(vec) == EmbeddingGenerator.VECTOR_DIM
 
     def test_clear_cache(self):
         gen = EmbeddingGenerator()
@@ -114,26 +109,9 @@ class TestEmbeddingGeneratorExtended:
 
     def test_attuned_text_truncation(self):
         gen = EmbeddingGenerator()
-        long_text = "a" * 1000
+        long_text = "a" * 5000
         result = gen._attuned_text(long_text)
-        assert len(result) <= gen.MAX_TEXT_LENGTH
-
-    def test_extract_features_empty(self):
-        gen = EmbeddingGenerator()
-        features = gen._extract_features("")
-        assert isinstance(features, list)
-
-    def test_extract_features_word_tokens(self):
-        gen = EmbeddingGenerator()
-        features = gen._extract_features("hello world")
-        feature_names = [f for f, _ in features]
-        assert any(f.startswith("w:") for f in feature_names)
-
-    def test_extract_features_char_ngrams(self):
-        gen = EmbeddingGenerator()
-        features = gen._extract_features("hello")
-        feature_names = [f for f, _ in features]
-        assert any(f.startswith("c:") for f in feature_names)
+        assert len(result) == gen.MAX_TEXT_LENGTH
 
     def test_cache_size_limit_eviction(self):
         gen = EmbeddingGenerator()
@@ -175,7 +153,7 @@ class TestOllamaEmbeddingProvider:
         provider = OllamaEmbeddingProvider()
         provider._available = False
         vec = provider.generate("test text")
-        assert len(vec) == 384
+        assert len(vec) == EmbeddingGenerator.VECTOR_DIM
 
     def test_get_cache_stats(self):
         provider = OllamaEmbeddingProvider()
@@ -185,8 +163,8 @@ class TestOllamaEmbeddingProvider:
 
     def test_vector_dim_property(self):
         provider = OllamaEmbeddingProvider()
-        # Falls back to DSP so vector_dim is 384
-        assert provider.vector_dim == 384
+        # Falls back to DSP so it has the length of those vectors
+        assert provider.vector_dim == EmbeddingGenerator.VECTOR_DIM
 
     def test_probe_connection_refused(self):
         provider = OllamaEmbeddingProvider(base_url="http://localhost:19999")

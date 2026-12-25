@@ -1,5 +1,5 @@
 """
-Hybrid Search: BM25 + Semantic with Reciprocal Rank Fusion.
+Keyword search with BM25, and its fusion with the ranking of the vectors.
 Document IDs are string URIs, so that both rankings can be fused.
 """
 
@@ -7,7 +7,7 @@ import math
 import re
 from collections import Counter, defaultdict
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 
 _WORD = re.compile(r"[a-z0-9]+|[\uac00-\ud7a3]+")
@@ -116,7 +116,7 @@ def _pairs(word: str) -> List[str]:
 
 
 @lru_cache(maxsize=65536)
-def _terms(word: str) -> Tuple[str, ...]:
+def index_terms(word: str) -> Tuple[str, ...]:
     """The index terms of a word. Nothing but particles and endings is left out."""
     if word >= "\uac00":
         return tuple(_pairs(_without_particle(_without_ending(word))))
@@ -142,7 +142,7 @@ class BM25:
     @staticmethod
     def _tokenize(text: str) -> List[str]:
         words = _WORD.findall(text.lower())
-        return [term for word in words for term in _terms(word)]
+        return [term for word in words for term in index_terms(word)]
 
     @staticmethod
     def stems(text: str) -> List[str]:
@@ -174,6 +174,15 @@ class BM25:
             for tok, freq in self.doc_count.items()
         }
 
+    def importance(self, word: str) -> float:
+        """
+        How much a word tells the documents apart: 1 if none has it, less the more
+        of them do, 0 for a mere particle. The part of BM25 that vectors lack.
+        """
+        most = math.log(2 * self.corpus_size + 2)  # the idf of a word nobody uses
+        idfs = [self.idf.get(term, most) for term in index_terms(word)]
+        return sum(idfs) / (len(idfs) * most) if idfs else 0.0
+
     def score(self, query: str, doc_id: int) -> float:
         return self._score_terms(self._weights(query), doc_id)
 
@@ -183,7 +192,7 @@ class BM25:
         or a long verb would outweigh the short nouns that matter."""
         weights: Dict[str, float] = defaultdict(float)
         for word in _WORD.findall(query.lower()):
-            terms = _terms(word)
+            terms = index_terms(word)
             for term in terms:
                 weights[term] += len(terms) ** -0.5
         return weights
@@ -215,45 +224,18 @@ class BM25:
         return scores[:top_k]
 
 
-def reciprocal_rank_fusion(
-    results_list: List[List[Dict[str, Any]]],
-    k: int = 60,
-    top_k: int = 5,
-    weights: Optional[List[float]] = None,
+def score_fusion(
+    ranked_lists: List[List[Dict[str, Any]]], weights: List[float], top_k: int = 5
 ) -> List[Dict[str, Any]]:
     """
-    RRF(d) = sum(weight / (k + rank)) across all result lists; weights default to 1.
-    Doc IDs can be any hashable type (int or str URI).
+    One ranking of several: the sum of weight * score / best score of the list.
+
+    Unlike a fusion of the ranks it keeps how clearly a document is the best one.
     """
-    rrf: Dict[Any, float] = defaultdict(float)
-    first_seen: Dict[Any, Dict] = {}
-    for ranked, weight in zip(results_list, weights or [1.0] * len(results_list)):
-        for rank, item in enumerate(ranked, start=1):
-            doc_id = item["id"]
-            rrf[doc_id] += weight / (k + rank)
-            first_seen.setdefault(doc_id, item)
-    fused = sorted(rrf.items(), key=lambda x: x[1], reverse=True)
-    out = []
-    for doc_id, rrf_score in fused[:top_k]:
-        entry = first_seen[doc_id].copy()
-        entry["rrf_score"] = rrf_score
-        entry["score"] = min(1.0, rrf_score / 2.0)
-        out.append(entry)
-    return out
-
-
-def hybrid_search(
-    query: str,
-    bm25_index: BM25,
-    semantic_results: List[Dict[str, Any]],
-    alpha: float = 0.7,
-    top_k: int = 5,
-) -> List[Dict[str, Any]]:
-    """Combine BM25 + semantic results via RRF. alpha>=0.5 => semantic-first."""
-    bm25_results = bm25_index.search(query, top_k=top_k * 2)
-    ordered = (
-        [semantic_results, bm25_results]
-        if alpha >= 0.5
-        else [bm25_results, semantic_results]
-    )
-    return reciprocal_rank_fusion(ordered, k=60, top_k=top_k)
+    fused: Dict[Any, float] = defaultdict(float)
+    for ranked, weight in zip(ranked_lists, weights):
+        best = max((item["score"] for item in ranked), default=0.0)
+        for item in ranked:
+            fused[item["id"]] += weight * item["score"] / best if best > 0 else 0.0
+    order = sorted(fused.items(), key=lambda pair: pair[1], reverse=True)
+    return [{"id": doc_id, "score": score} for doc_id, score in order[:top_k]]

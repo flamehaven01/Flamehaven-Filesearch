@@ -8,10 +8,10 @@ import re
 import textwrap
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote, unquote
 
-from .engine.hybrid_search import BM25, _stem, reciprocal_rank_fusion
+from .engine.hybrid_search import BM25, _stem, score_fusion
 from .engine.quality_gate import (
     SearchQualityGate,
     SearchMetaLearner,
@@ -26,6 +26,9 @@ _PROMPT_CHARS_PER_DOC = 1200
 # weight as BM25 they put the right document first less often than BM25 alone, see
 # docs/wiki/Benchmarks.md
 _VECTOR_WEIGHT = 0.3
+VECTOR_HITS = 5
+# More of them where they are only one half of the ranking
+VECTOR_HITS_HYBRID = 20
 _LEXICAL_TOKEN_RE = re.compile(r"[a-z0-9\uac00-\ud7a3]+")
 
 
@@ -71,6 +74,10 @@ class LocalSearchMixin:
         self._doc_positions[store_name] = positions
         return docs[positions[uri]] if uri in positions else None
 
+    def _refresh_bm25(self, store_name: str) -> None:
+        if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
+            self._rebuild_bm25(store_name)
+
     def _rebuild_bm25(self, store_name: str) -> None:
         """Rebuild BM25 corpus from main docs + chunk atoms (lazy)."""
         docs = list(
@@ -97,6 +104,12 @@ class LocalSearchMixin:
     # ------------------------------------------------------------------
     # _run_hybrid_rerank helpers (P2)
     # ------------------------------------------------------------------
+
+    def _word_importance(self, store_name: str) -> Callable[[str], float]:
+        """How rare a word is in a store."""
+        with self._index_lock:
+            self._refresh_bm25(store_name)
+            return self._bm25_indices[store_name][0].importance
 
     def _collect_bm25_ranked(
         self, store_name: str, query: str, bm25_top_k: int
@@ -532,8 +545,7 @@ class LocalSearchMixin:
         limit: int,
     ) -> List[Dict[str, Any]]:
         ranked_docs: List[Dict[str, Any]] = []
-        if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
-            self._rebuild_bm25(store_name)
+        self._refresh_bm25(store_name)
         for item in self._collect_bm25_ranked(store_name, query, max(limit * 2, 5)):
             doc = self._get_doc_by_uri(store_name, item.get("id"))
             if doc:
@@ -728,9 +740,8 @@ class LocalSearchMixin:
     def _run_hybrid_rerank(
         self, store_name: str, query: str, semantic_results: List
     ) -> List[Dict[str, Any]]:
-        """BM25 + ChronosGrid semantic -> RRF -> resolved docs."""
-        if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
-            self._rebuild_bm25(store_name)
+        """BM25 + ChronosGrid semantic -> one ranking -> resolved docs."""
+        self._refresh_bm25(store_name)
 
         # alpha->0 (keyword-dominant): expand BM25 pool; alpha->1: contract it.
         alpha = (getattr(self, "_meta_alpha", {})).get(store_name, 0.5)
@@ -740,11 +751,8 @@ class LocalSearchMixin:
         bm25_ranked = self._collect_bm25_ranked(store_name, query, bm25_top_k)
         sem_ranked = self._collect_sem_ranked(store_name, semantic_results, query)
 
-        fused = reciprocal_rank_fusion(
-            [sem_ranked, bm25_ranked],
-            k=60,
-            top_k=self.config.max_sources,
-            weights=[_VECTOR_WEIGHT, 1.0],
+        fused = score_fusion(
+            [bm25_ranked, sem_ranked], [1.0, _VECTOR_WEIGHT], self.config.max_sources
         )
         fused = self._cluster_ranked_entries(store_name, fused, max_per_cluster=2)
 
@@ -761,8 +769,7 @@ class LocalSearchMixin:
         """
         if not docs:
             return 0.0
-        if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
-            self._rebuild_bm25(store_name)
+        self._refresh_bm25(store_name)
         uri = self._canonical_uri(docs[0]["uri"])
         counts = self._bm25_counts[store_name]
         parts = [terms for u, (_, terms) in counts.items() if u.startswith(f"{uri}#")]
@@ -777,8 +784,7 @@ class LocalSearchMixin:
         """Tell which words of the question the first document does not have."""
         if not result.get("sources"):
             return result
-        if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
-            self._rebuild_bm25(store_name)
+        self._refresh_bm25(store_name)
         uri = self._canonical_uri(result["sources"][0]["uri"])
         found: Set[str] = set()
         for u, (_, terms) in self._bm25_counts[store_name].items():
@@ -792,8 +798,7 @@ class LocalSearchMixin:
 
     def _keyword_ranked_docs(self, store_name: str, query: str) -> List[Dict[str, Any]]:
         """Best passage of each document that has words of the query, best first."""
-        if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
-            self._rebuild_bm25(store_name)
+        self._refresh_bm25(store_name)
         # a long document can fill many of the first places with its passages
         ranked = self._collect_bm25_ranked(
             store_name, query, self.config.max_sources * 10
@@ -907,7 +912,7 @@ class LocalSearchMixin:
             result["semantic_results"] = semantic_results or []
             return result
 
-        # Hybrid: BM25 + semantic RRF with quality gate
+        # Hybrid: BM25 + semantic with quality gate
         if search_mode == "hybrid" and semantic_results:
             if exact_note:
                 fused_docs, confidence = exact_note
@@ -953,7 +958,7 @@ class LocalSearchMixin:
                     "sources": sources,
                     "search_confidence": confidence,
                     "confidence_method": "word_coverage",
-                    "semantic_results": semantic_results,
+                    "semantic_results": semantic_results[:VECTOR_HITS],
                     **base,
                 }
                 if exact_note:

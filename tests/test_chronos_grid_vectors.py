@@ -125,12 +125,12 @@ def test_update_replaces_the_stored_vector(module):
 
 def test_quantized_storage_is_one_byte_per_value(module):
     stored = _grid(module, TEXTS[:1])._vector_essences[0]
-    assert len(stored) == 384
+    assert len(stored) == len(_embed(TEXTS[0]))
     assert stored.itemsize == 1
 
 
 def test_vectors_of_another_length_are_skipped(module):
-    """Ollama vectors and the 384-value DSP fallback can share one grid."""
+    """Ollama vectors and the DSP fallback can share one grid."""
     grid = _grid(module, TEXTS[:1])
     grid.inject_essence("other model", "other model", [0.5] * 768)
     grid.inject_essence(TEXTS[1], TEXTS[1], _embed(TEXTS[1]))
@@ -138,6 +138,18 @@ def test_vectors_of_another_length_are_skipped(module):
     assert [essence for essence, _ in results] == [TEXTS[1], TEXTS[0]]
     assert [e for e, _ in grid.seek_vector_resonance([0.5] * 768)] == ["other model"]
     assert grid.seek_vector_resonance([0.5] * 100) == []
+
+
+def test_changes_after_a_search_are_seen(module):
+    grid = _grid(module, TEXTS)
+    grid.seek_vector_resonance(_embed(TEXTS[1]))
+    grid.remove_essence(TEXTS[1])
+    grid.inject_essence(TEXTS[0], "new", _embed("Zebras and lions"))
+    found = [e for e, _ in grid.seek_vector_resonance(_embed(TEXTS[1]), top_k=9)]
+    assert TEXTS[1] not in found
+    assert len(found) == len(TEXTS) - 1
+    ((essence, score),) = grid.seek_vector_resonance(_embed("Zebras and lions"), 1)
+    assert essence == "new" and score == pytest.approx(1.0, abs=0.01)
 
 
 def test_hnsw_query_of_another_length_finds_nothing():

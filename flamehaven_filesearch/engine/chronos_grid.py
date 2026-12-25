@@ -27,6 +27,25 @@ except ImportError:
     HNSW_AVAILABLE = False
 
 
+def quantize(vector: Any) -> Any:
+    """
+    The vector in one byte per value instead of four, as the index holds it.
+
+    Each vector is scaled by its own largest absolute value. The scale is not
+    stored: cosine similarity depends only on the direction of a vector. What is
+    quantized already stays as it is.
+    """
+    if not NUMPY_AVAILABLE:
+        peak = max(map(abs, vector))
+        scale = 127.0 / peak if peak > 0 else 0.0
+        return array.array("b", [round(v * scale) for v in vector])
+
+    vector = np.asarray(vector, dtype=np.float32)
+    peak = float(np.abs(vector).max())
+    scale = 127.0 / peak if peak > 0 else 0.0
+    return np.rint(vector * scale).astype(np.int8)
+
+
 @dataclass
 class ChronosConfig:
     """Configuration for the Chronos-Grid Resonance Matrix."""
@@ -93,6 +112,9 @@ class ChronosGrid:
 
         # Vector Essence Storage (for semantic search)
         self._vector_essences: List[Any] = []
+        # Length of the vectors -> their positions, the vectors as rows, and norms;
+        # made by the first search after a change
+        self._matrices: Dict[int, Tuple[List[int], Any, Any]] = {}
         self._essence_glyphs: List[Any] = []
         self._vector_index: Dict[Any, int] = {}  # glyph -> position in the above
 
@@ -190,25 +212,7 @@ class ChronosGrid:
         return self._gravitas_hash(glyph) % self._time_shards_count
 
     def _quantize_vector(self, vector: Any) -> Any:
-        """
-        Phase 3.5: Quantize float32 vector to int8.
-        Reduces memory 75% (1536 bytes -> 384 bytes per vector)
-
-        Each vector is scaled by its own largest absolute value. The scale is
-        not stored: cosine similarity depends only on the vector's direction.
-        """
-        if not self.config.enable_vector_quantization:
-            return vector
-
-        if not NUMPY_AVAILABLE:
-            peak = max(map(abs, vector))
-            scale = 127.0 / peak if peak > 0 else 0.0
-            return array.array("b", [round(v * scale) for v in vector])
-
-        vector = np.asarray(vector, dtype=np.float32)
-        peak = float(np.abs(vector).max())
-        scale = 127.0 / peak if peak > 0 else 0.0
-        return np.rint(vector * scale).astype(np.int8)
+        return quantize(vector) if self.config.enable_vector_quantization else vector
 
     def _dequantize_vector(self, quantized: Any) -> Any:
         """
@@ -222,6 +226,7 @@ class ChronosGrid:
     def _upsert_vector(self, glyph: Any, vector_essence: Any) -> None:
         """Insert or update a quantized vector in the in-memory index."""
         quantized = self._quantize_vector(vector_essence)
+        self._matrices.clear()
         v_idx = self._vector_index.get(glyph)
         if v_idx is not None:
             self._vector_essences[v_idx] = quantized
@@ -297,6 +302,7 @@ class ChronosGrid:
         if v_idx is not None:
             # The last vector takes the free place
             last_glyph = self._essence_glyphs.pop()
+            self._matrices.clear()
             last_vector = self._vector_essences.pop()
             if last_glyph != glyph:
                 self._essence_glyphs[v_idx] = last_glyph
@@ -393,21 +399,42 @@ class ChronosGrid:
     ) -> List[Tuple[Any, float]]:
         """Brute-force cosine similarity over stored vectors of the same length."""
         query = self._dequantize_vector(query_vector_essence)
-        positions = self._comparable(len(query), accept)
+        positions, matrix, norms = self._matrix(len(query))
         if not positions:
             return []
-        matrix = self._dequantize_vector(
-            np.stack([self._vector_essences[i] for i in positions])
-        )
-        resonance_scores = np.dot(matrix, query)
-        top_indices = np.argsort(resonance_scores)[::-1][:top_k]
+        used = np.flatnonzero(query)  # few: a question has few words
+        products = matrix[:, used].astype(np.float32) @ query[used]
+        resonance_scores = products / norms
 
-        results = []
-        for idx in top_indices:
-            essence = self.seek_resonance(self._essence_glyphs[positions[idx]])
+        results: List[Tuple[Any, float]] = []
+        for idx in np.argsort(resonance_scores, kind="stable")[::-1]:
+            if len(results) == top_k:
+                break
+            glyph = self._essence_glyphs[positions[idx]]
+            if accept is not None and not accept(glyph):
+                continue
+            essence = self.seek_resonance(glyph)
             if essence is not None:
                 results.append((essence, float(resonance_scores[idx])))
         return results
+
+    def _matrix(self, length: int) -> Tuple[List[int], Any, Any]:
+        """The vectors of a length: their positions, the rows, and their norms."""
+        if length not in self._matrices:
+            positions = self._comparable(length, None)
+            if not positions:
+                return [], None, None
+            matrix = np.stack([self._vector_essences[i] for i in positions])
+            for i, row in zip(positions, matrix):
+                self._vector_essences[i] = row  # not a second copy in memory
+            norms = np.sqrt(
+                np.einsum(
+                    "ij,ij->i", matrix, matrix, dtype=np.float32, casting="same_kind"
+                )
+            )
+            norms[norms == 0] = 1.0
+            self._matrices[length] = positions, matrix, norms
+        return self._matrices[length]
 
     def _pure_vector_resonance(
         self, query_vector_essence: Any, top_k: int, accept: Optional[Callable] = None
@@ -509,6 +536,7 @@ class ChronosGrid:
         self._shard_min_glyph = [None] * self._time_shards_count
         self._shard_max_glyph = [None] * self._time_shards_count
         self._vector_essences = []
+        self._matrices = {}
         self._essence_glyphs = []
         self._vector_index = {}
         self._hnsw_index = None

@@ -34,13 +34,13 @@ class TestEmbeddingGeneratorV2(unittest.TestCase):
     def test_instant_initialization(self):
         """v2.0 initializes instantly, no lazy loading"""
         self.assertTrue(self.gen._model_loaded)
-        self.assertEqual(self.gen.vector_dim, 384)
+        self.assertEqual(self.gen.vector_dim, self.gen.VECTOR_DIM)
 
     def test_vector_generation(self):
-        """Generate valid 384-dim vector"""
+        """Generate a vector of the right length"""
         vec = self.gen.generate("test query")
         self.assertIsNotNone(vec)
-        self.assertEqual(len(vec), 384)
+        self.assertEqual(len(vec), self.gen.VECTOR_DIM)
 
     def test_determinism(self):
         """Same text produces same vector"""

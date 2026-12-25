@@ -216,3 +216,34 @@ def test_maintenance(config, tmp_path):
     assert fs.vector_store.vacuum_analyze()["status"] == "ok"
     assert "error" not in fs.vector_store.get_index_stats()
     assert fs.vector_store.export_stats()["total_vectors"] == 1
+
+
+@pytest.mark.parametrize("old", ["another length", "another model"])
+def test_vectors_of_older_versions_are_made_anew(config, tmp_path, old):
+    fs = _open(config)
+    _add(fs, tmp_path, "guide.txt", LONG)
+    _add(fs, tmp_path, "zoo.txt", "Elephants eat leaves. " * 10, store="other")
+    table = f"{config.postgres_schema}.flamehaven_vectors"
+    before = _count(config, "flamehaven_vectors")
+    with psycopg.connect(DSN) as conn:
+        if old == "another length":
+            conn.execute(f"UPDATE {table} SET embedding = NULL")
+            conn.execute(f"ALTER TABLE {table} ALTER embedding TYPE vector(384)")
+            conn.execute(f"COMMENT ON TABLE {table} IS NULL")
+        else:
+            conn.execute(f"COMMENT ON TABLE {table} IS 'dsp2-512'")
+    fs = _open(config)
+    assert not fs.vector_store.outdated()
+    assert _count(config, "flamehaven_vectors") == before
+    vector = fs.embedding_generator.generate("elephants")
+    (essence, score), *_ = fs.vector_store.query("other", vector)
+    assert score > 0.2 and "zoo.txt" in essence["uri"]
+
+
+def test_failed_renewal_leaves_the_old_vectors(config, tmp_path):
+    fs = _open(config)
+    _add(fs, tmp_path, "guide.txt", LONG)
+    before = _count(config, "flamehaven_vectors")
+    with pytest.raises(ValueError):
+        fs.vector_store.replace_all([("s", [("u", [0.5], {})])])
+    assert _count(config, "flamehaven_vectors") == before

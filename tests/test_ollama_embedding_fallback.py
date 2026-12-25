@@ -10,7 +10,10 @@ import pytest
 
 from flamehaven_filesearch.config import Config
 from flamehaven_filesearch.core import FlamehavenFileSearch
-from flamehaven_filesearch.engine.embedding_generator import OllamaEmbeddingProvider
+from flamehaven_filesearch.engine.embedding_generator import (
+    EmbeddingGenerator,
+    OllamaEmbeddingProvider,
+)
 
 RENT = "Invoice for the March rent of the office. Payment is due on the first day. "
 ASYNC = "The asyncio event loop schedules coroutines and callbacks in one thread. "
@@ -85,6 +88,11 @@ def test_search_still_works_when_ollama_stops(searcher, server, mode):
     result = searcher.search("asyncio coroutines", "default", search_mode=mode)
     assert result["status"] == "success"
     assert "async.txt" in result["sources"][0]["title"]
+
+
+def test_substitute_vectors_are_never_as_long_as_those_of_a_model():
+    """Vectors of another kind are told apart by their length."""
+    assert EmbeddingGenerator.VECTOR_DIM % 128 != 0  # models: 384, 768, 1024...
 
 
 @pytest.mark.parametrize("mode", ["semantic", "hybrid"])

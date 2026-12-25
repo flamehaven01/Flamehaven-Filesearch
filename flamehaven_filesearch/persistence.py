@@ -4,8 +4,8 @@ Keeps the documents of the in-memory mode in PERSIST_PATH.
 Layout:
     {PERSIST_PATH}/
         stores/{name}_docs.db   # SQLite: the documents and chunks of one store
-        vectors-{model}.bin     # vectors of the texts, only to start faster;
-                                # made again if missing
+        vectors-{model}-int8.bin   # vectors of the texts, only to start
+                                   # faster; made again if missing
 
 - A save writes only what changed since the last one, in one transaction: after a
   crash the store is as it was after the last complete save.
@@ -27,6 +27,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 from urllib.parse import unquote
+
+from .engine.chronos_grid import quantize
 
 try:
     import numpy as np
@@ -283,13 +285,14 @@ class VectorFile:
     Vectors of the stored texts, so that a restart does not compute them again.
 
     Only a copy: without the file, or for texts that are not in it, the vectors
-    are computed. Each row is the hash of a text and its vector. The name of the
-    file says how the vectors were made, so others are never read.
+    are computed. Each row is the hash of a text and its vector, in the same form
+    as in memory. The name of the file says how the vectors were made and written,
+    so others are never read.
     """
 
     def __init__(self, root: Path, model: str, dim: int):
-        self.path = root / f"vectors-{model}.bin"
-        self._row = np.dtype([("key", "V16"), ("vector", "<f4", (dim,))])
+        self.path = root / f"vectors-{model}-int8.bin"
+        self._row = np.dtype([("key", "V16"), ("vector", "i1", (dim,))])
         self._lock = threading.Lock()
         for other in root.glob("vectors-*.bin"):
             if other != self.path:
@@ -317,7 +320,7 @@ class VectorFile:
 
     def write(self, vectors: Iterable[Tuple[bytes, Any]], append: bool = True) -> None:
         """Add rows, or replace all of them."""
-        rows = np.array(list(vectors), dtype=self._row)
+        rows = np.array([(k, quantize(v)) for k, v in vectors], dtype=self._row)
         try:
             with self._lock:
                 if append:

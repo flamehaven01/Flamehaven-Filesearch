@@ -28,10 +28,10 @@ class TestEmbeddingGeneratorQuick:
         # Test whitespace collapse
         assert gen._attuned_text("hello   world") == "hello world"
 
-        # Test truncation (512 chars)
-        long_text = "a" * 600
+        # Test truncation
+        long_text = "a" * (gen.MAX_TEXT_LENGTH + 1)
         attuned = gen._attuned_text(long_text)
-        assert len(attuned) == 512
+        assert len(attuned) == gen.MAX_TEXT_LENGTH
 
     def test_mock_determinism(self):
         """Verify DSP v2.0 vectors are deterministic"""

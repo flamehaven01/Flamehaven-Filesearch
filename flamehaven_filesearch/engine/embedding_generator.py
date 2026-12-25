@@ -1,8 +1,8 @@
-# Flamehaven Embedding Generator - Gravitas Vectorizer v2.0 (Unified)
-# ZERO torch/transformers dependency - Pure algorithmic semantic hashing
-# Signed hashes of words and of parts of words
+# Flamehaven Embedding Generator - Gravitas Vectorizer v3.0
+# ZERO torch/transformers dependency - signed hashes of words and of parts of words,
+# where the words that tell texts apart weigh more
 #
-# v2.1 patch: EmbeddingProvider abstraction
+# EmbeddingProvider abstraction
 #   EMBEDDING_PROVIDER=dsp (default, zero-dep, <1ms)
 #   EMBEDDING_PROVIDER=ollama (neural quality, requires running Ollama server)
 #   OLLAMA_EMBEDDING_MODEL=nomic-embed-text | mxbai-embed-large | etc.
@@ -13,9 +13,13 @@ import math
 import os
 import re
 import threading
+from array import array
 from collections import Counter
 from functools import lru_cache
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from .hybrid_search import index_terms
+from .lang_processor import COMMON_WORDS
 
 logger = logging.getLogger(__name__)
 
@@ -28,40 +32,56 @@ except ImportError:
     logger.warning("NumPy not found. Using pure Python fallback.")
 
 
-# Only texts with Chinese characters or Japanese kana are split by language
-_HAN_OR_KANA = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
+_HAN_KANA = "\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff"
+# Korean; Chinese or Japanese; letters and digits of all other scripts
+_WORDS = re.compile(f"[\uac00-\ud7a3]+|[{_HAN_KANA}]+|[^\\W_\uac00-\ud7a3{_HAN_KANA}]+")
 
 
-@lru_cache(maxsize=65536)
-def _hash_feature(feature: str, dim: int) -> Tuple[int, float]:
-    """
-    Position and sign of a feature in the vector, from its SHA-256 hash.
-
-    Cached because the same character n-grams come back in every text.
-    """
-    h = hashlib.sha256(feature.encode("utf-8")).digest()
-    # Index from first 4 bytes, sign from next 4 bytes (collision mitigation)
-    idx = int.from_bytes(h[:4], "big") % dim
-    sign = 1.0 if int.from_bytes(h[4:8], "big") % 2 == 0 else -1.0
-    return idx, sign
+def _split(text: str) -> List[str]:
+    """The words of a text; Chinese and Japanese have no spaces, so pairs of signs."""
+    words = []
+    for word in _WORDS.findall(text):
+        if "\u3040" <= word[0] < "\uac00" and len(word) > 2:
+            words += [word[i : i + 2] for i in range(len(word) - 1)]
+        else:
+            words.append(word)
+    return words
 
 
-@lru_cache(maxsize=65536)
-def _gram_slot(gram: str, dim: int) -> int:
-    """Position of a character n-gram; the negative ones follow the positive ones."""
-    # The same numbers as in _hash_feature, taken in one step
-    head = int.from_bytes(hashlib.sha256(f"c:{gram}".encode()).digest()[:8], "big")
+def _slot(feature: str, dim: int) -> int:
+    """Position of a feature; the negative ones follow the positive ones."""
+    head = int.from_bytes(hashlib.sha256(feature.encode()).digest()[:8], "big")
     return (head >> 32) % dim + dim * (head & 1)
+
+
+@lru_cache(maxsize=65536)
+def _features(word: str, dim: int) -> Tuple[bool, array, array]:
+    """
+    Whether a word is a common one, and the slots of its terms and of its parts.
+
+    The terms are those of the keyword index: other forms of a word have the same.
+    The parts are for typos and compounds. Korean has short words, so short parts.
+    """
+    terms = index_terms(word)
+    sizes = (2, 3) if "\uac00" <= word[0] <= "\ud7a3" else (3, 4, 5)
+    edged = f"<{word}>"
+    parts = [edged[i : i + n] for n in sizes for i in range(len(edged) - n + 1)]
+    return (
+        word in COMMON_WORDS or not terms or terms[0] in COMMON_WORDS,
+        array("H", [_slot(f"w:{term}", dim) for term in terms]),
+        array("H", [_slot(f"c:{part}", dim) for part in parts]),
+    )
 
 
 class EmbeddingGenerator:
     """
-    Flamehaven Gravitas Vectorizer v2.0 - Unified Implementation
+    Flamehaven Gravitas Vectorizer v3.0
 
     Architecture: Deterministic Semantic Projection (DSP)
-    - Hybrid feature extraction (word tokens + char n-grams)
+    - Hybrid features: the terms of each word and its parts (char n-grams)
     - Signed feature hashing (collision mitigation)
-    - Differential weighting (semantic precision)
+    - Weighting: repeated words count by the square root, common words little, and
+      the words of a question by how rare they are in the store (importance)
     - LRU caching (performance optimization)
 
     Zero Dependencies: No torch, no transformers, no model download
@@ -70,17 +90,15 @@ class EmbeddingGenerator:
     """
 
     # Configuration
-    VECTOR_DIM = 384
-    MAX_TEXT_LENGTH = 512
+    # No model has vectors of this length: when one fails, the substitutes made here
+    # are told apart from its vectors by the length
+    VECTOR_DIM = 1000
+    MAX_TEXT_LENGTH = 4000  # more than the longest chunk
     CACHE_SIZE = 1024
     # Vectors are kept on disk under this name: change it with the vectors
-    MODEL_ID = f"dsp2-{MAX_TEXT_LENGTH}"
+    MODEL_ID = f"dsp3-{VECTOR_DIM}"
 
-    # Feature engineering
-    CHAR_NGRAM_RANGE = (3, 5)  # 3-5 grams for robustness
-    USE_WORD_TOKENS = True
-    WORD_WEIGHT = 2.0  # Words more important than n-grams
-    CHAR_WEIGHT = 1.0
+    COMMON_WEIGHT = 0.3  # of words like "the"; others have 1
 
     def __init__(self):
         """Initialize vectorizer - instant, no model loading."""
@@ -93,7 +111,7 @@ class EmbeddingGenerator:
 
         backend = "NumPy" if NUMPY_AVAILABLE else "Pure Python"
         logger.info(
-            f"[>] Flamehaven Gravitas Vectorizer v2.0 initialized "
+            f"[>] Flamehaven Gravitas Vectorizer v3.0 initialized "
             f"(backend={backend}, dim={self.VECTOR_DIM})"
         )
 
@@ -119,39 +137,6 @@ class EmbeddingGenerator:
 
         return text
 
-    def _extract_features(self, text: str, lang: str = None) -> List[tuple]:
-        """
-        Hybrid feature extraction with language-aware tokenization.
-
-        Returns list of (feature, weight) tuples.
-        """
-        # 1. Word tokens (semantic anchors), language-aware
-        features = self._word_features(text, lang)
-
-        # 2. Character n-grams (morphological resilience)
-        features += [(f"c:{gram}", self.CHAR_WEIGHT) for gram in self._grams(text)]
-
-        return features
-
-    def _word_features(self, text: str, lang: str = None) -> List[tuple]:
-        from .lang_processor import tokenize
-
-        if not self.USE_WORD_TOKENS:
-            return []
-        words = tokenize(text, lang)
-        return [(f"w:{word}", self.WORD_WEIGHT) for word in words if len(word) > 1]
-
-    def _grams(self, text: str) -> List[str]:
-        """Character n-grams that are not only whitespace."""
-        min_n, max_n = self.CHAR_NGRAM_RANGE
-        padded = f" {text} "
-        return [
-            gram
-            for n in range(min_n, max_n + 1)
-            for gram in [padded[i : i + n] for i in range(len(padded) - n + 1)]
-            if not gram.isspace()
-        ]
-
     @staticmethod
     def _l2_normalize(values: List[float]) -> Any:
         """
@@ -167,43 +152,47 @@ class EmbeddingGenerator:
         norm = math.sqrt(sum(v * v for v in values))
         return [v / norm for v in values] if norm > 1e-10 else values
 
-    def _vectorize_text(self, text: str, lang: str = None) -> Any:
+    def _vectorize_text(
+        self, text: str, importance: Optional[Callable[[str], float]] = None
+    ) -> Any:
         """
         Signed hashing of the features.
 
-        Algorithm:
-        1. Extract hybrid features (language-aware)
-        2. Signed hashing projection (collision mitigation)
-        3. L2 normalization
+        Every word has the same length in the vector, however many parts it has,
+        times its weight. Half of it are the terms, half the parts.
         """
-        vector = [0.0] * self.VECTOR_DIM
-
-        # Signed feature hashing
-        for feature, weight in self._word_features(text, lang=lang):
-            idx, sign = _hash_feature(feature, self.VECTOR_DIM)
-            vector[idx] += sign * weight
-
-        # Whole numbers, so counting first gives the same sums as adding one by one
-        slots = Counter(_gram_slot(gram, self.VECTOR_DIM) for gram in self._grams(text))
-        for slot, count in slots.items():
-            idx = slot % self.VECTOR_DIM
-            vector[idx] += (count if idx == slot else -count) * self.CHAR_WEIGHT
+        dim = self.VECTOR_DIM
+        vector = [0.0] * dim
+        for word, count in Counter(_split(text)).items():
+            common, *features = _features(word, dim)
+            weight = math.sqrt(count) * (self.COMMON_WEIGHT if common else 1.0)
+            if importance is not None:
+                weight *= importance(word)
+            for slots in filter(None, features):
+                share = weight / math.sqrt(len(slots))
+                for slot in slots:
+                    if slot < dim:
+                        vector[slot] += share
+                    else:
+                        vector[slot - dim] -= share
 
         return self._l2_normalize(vector)
 
-    def generate(self, text: str, lang: str = None) -> Optional[Any]:
+    def generate(
+        self, text: str, importance: Optional[Callable[[str], float]] = None
+    ) -> Any:
         """
-        Generate semantic vector - instant, deterministic, language-aware.
+        Generate the vector of a text - instant and deterministic.
 
         Args:
             text: Input text
-            lang: ISO 639-1 language code (auto-detected if None)
+            importance: Weight of each word, for questions: BM25.importance of the
+                store that is searched. The vectors of documents have none, so that
+                they stay the same when other documents are added.
 
         Returns:
-            384-dimensional numpy array or list
+            1000-dimensional numpy array or list
         """
-        from .lang_processor import detect_language
-
         if not text:
             return (
                 np.zeros(self.VECTOR_DIM)
@@ -213,6 +202,8 @@ class EmbeddingGenerator:
 
         # Normalize
         attuned = self._attuned_text(text)
+        if importance is not None:
+            return self._vectorize_text(attuned, importance)
 
         # Cache check
         cached = self._essence_cache.get(attuned)
@@ -221,15 +212,7 @@ class EmbeddingGenerator:
             return cached
 
         self._cache_misses += 1
-
-        # Detecting the language takes longer than the vector, and only Chinese and
-        # Japanese are split differently
-        resolved_lang = lang
-        if lang is None and _HAN_OR_KANA.search(attuned):
-            resolved_lang = detect_language(attuned)
-
-        # Generate vector
-        vector = self._vectorize_text(attuned, lang=resolved_lang)
+        vector = self._vectorize_text(attuned)
 
         # Cache management (LRU-like)
         with self._cache_lock:
@@ -270,11 +253,12 @@ class EmbeddingGenerator:
         image_bytes: Optional[bytes],
         text_weight: float,
         image_weight: float,
+        importance: Optional[Callable[[str], float]] = None,
     ) -> Any:
         """
         Generate a weighted multimodal vector from text + optional image bytes.
         """
-        text_vector = self.generate(text)
+        text_vector = self.generate(text, importance)
         if not image_bytes:
             return text_vector
 
@@ -315,7 +299,7 @@ class EmbeddingGenerator:
             "hit_rate": hit_rate,
             "total_queries": total,
             "backend": "numpy" if NUMPY_AVAILABLE else "pure_python",
-            "algorithm": "DSP-v2.0",
+            "algorithm": "DSP-v3.0",
         }
 
     def clear_cache(self) -> None:
@@ -336,11 +320,10 @@ class OllamaEmbeddingProvider:
     """
     Neural embedding provider via Ollama's local embeddings API.
 
-    Replaces DSP v2.0 as the embedding backend when
+    Replaces DSP v3.0 as the embedding backend when
     EMBEDDING_PROVIDER=ollama is set. Requires a running Ollama server
     with an embeddings-capable model pulled (e.g. nomic-embed-text).
 
-    Quality: ~88-92% similarity (vs DSP 78.7%) at cost of ~5-30ms/call.
     Fully offline — no external API calls. Falls back to DSP on failure.
 
     Usage:
@@ -359,6 +342,7 @@ class OllamaEmbeddingProvider:
         fallback: Optional["EmbeddingGenerator"] = None,
     ):
         self._model = model
+        self.MODEL_ID = f"ollama-{model}"
         self._base_url = base_url.rstrip("/")
         self._fallback = fallback or EmbeddingGenerator()
         self._vector_dim: Optional[int] = None  # discovered on first call
@@ -459,7 +443,9 @@ class OllamaEmbeddingProvider:
         self._vector_dim = self._fallback.vector_dim
         return self._vector_dim
 
-    def generate(self, text: str, lang: str = None) -> Any:
+    def generate(
+        self, text: str, importance: Optional[Callable[[str], float]] = None
+    ) -> Any:
         """
         Generate embedding via Ollama, with DSP fallback on failure.
 
@@ -467,11 +453,11 @@ class OllamaEmbeddingProvider:
         After 3 consecutive Ollama failures, switches to DSP for the session.
         """
         if not text:
-            return self._fallback.generate(text, lang)
+            return self._fallback.generate(text, importance)
 
         # If Ollama is confirmed unavailable, use DSP directly
         if self._available is False or self._consecutive_failures >= 3:
-            return self._fallback.generate(text, lang)
+            return self._fallback.generate(text, importance)
 
         # Cache lookup
         prompt = text[:2000]  # Ollama models have context limits
@@ -494,7 +480,7 @@ class OllamaEmbeddingProvider:
                 "Start Ollama and pull '%s' to enable neural embeddings.",
                 self._model,
             )
-            return self._fallback.generate(text, lang)
+            return self._fallback.generate(text, importance)
 
         # Call API
         self._cache_misses += 1
@@ -505,7 +491,7 @@ class OllamaEmbeddingProvider:
                 logger.warning(
                     "[OllamaEmbed] 3 consecutive failures — session fallback to DSP"
                 )
-            return self._fallback.generate(text, lang)
+            return self._fallback.generate(text, importance)
 
         self._consecutive_failures = 0
 
@@ -526,10 +512,11 @@ class OllamaEmbeddingProvider:
         image_bytes: Optional[bytes],
         text_weight: float,
         image_weight: float,
+        importance: Optional[Callable[[str], float]] = None,
     ) -> Any:
         """Multimodal embedding (neural text + DSP image hash blend)."""
         return self._fallback.generate_multimodal(
-            text, image_bytes, text_weight, image_weight
+            text, image_bytes, text_weight, image_weight, importance
         )
 
     def batch_generate(self, texts: List[str]) -> List[Any]:
@@ -597,7 +584,7 @@ def create_embedding_provider(
         )
         return provider_obj
     else:
-        logger.info("[>] Embedding provider: DSP v2.0 (deterministic, zero-dep)")
+        logger.info("[>] Embedding provider: DSP v3.0 (deterministic, zero-dep)")
         return EmbeddingGenerator()
 
 

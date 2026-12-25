@@ -41,7 +41,18 @@ Expect results like those of the first group. In 91% of its questions the right 
 | Nouns written together (263) | 75% | 93% |
 | Nouns written apart (107) | 88% | 97% |
 
-`semantic` search still depends on the spacing: 10% of the 41 questions.
+**New built-in vectors** (after v1.8.0). `semantic` search alone, right document first:
+
+| Questions | v1.8.0 | Now |
+|---|---|---|
+| 43 of the first group above | 56% | 86% |
+| 56, 77 and 140 of the other groups | 38%, 42%, 73% | 73%, 65%, 91% |
+| 41 with other Korean spacing | 10% | 88% |
+| 450 real questions about the Wikipedia paragraphs, as asked | 46% | 81% |
+| 263 of them with nouns written together | 31% | 79% |
+| 134 English questions about 200 research papers (12,592 passages) | 51% | 75% |
+
+The questions about Wikipedia and 38 of those about papers were not used for the change; for those 38 it is 50% before and 79% now. `hybrid` finds about as much as `keyword`: 94% and 93% of the 450 questions, 83% and 84% of the 134.
 
 What does not work well:
 
@@ -58,7 +69,7 @@ What does not work well:
 | Nothing about it in any document (12) | 83% | 100% | 100% |
 | The topic is there, the answer is not (14) | 86% | 50% | 100% |
 
-In v1.6.5 the mark was on most results, right or wrong. Now it can be used to say "probably not in these documents", but not to be sure of an answer: "Who is the landlord of the flat in Mill Street?" finds the lease with every word of the question, and no name in it. `keyword` and `semantic` search now have the mark too: it is on 9% and 0% of the right answers and on 100% and 100% of the questions about something else.
+In v1.6.5 the mark was on most results, right or wrong. Now it can be used to say "probably not in these documents", but not to be sure of an answer: "Who is the landlord of the flat in Mill Street?" finds the lease with every word of the question, and no name in it. `keyword` and `semantic` search have the mark too: after v1.8.0 it is on 11% and 11% of the right answers and on 100% and 100% of the questions about something else.
 
 `missing_words` (after v1.8.0) names the words of the question that stand nowhere in the first document. In `hybrid` search it names at least one for 100% of the questions about something else, for 93% (13 of 14) of those whose answer is not there, and for 49% of the right answers, because documents often use other words than the question. So it tells a reader what to check; it does not say that an answer is wrong.
 
@@ -79,6 +90,8 @@ In Korean, `low_confidence` is now on fewer right answers (3% instead of 33% whe
 | Start with the stored documents | 19.9 s | 6.9 s |
 
 The same run can take twice as long at another moment on this PC, so do not read much into the row "Upload, first 100 documents". In runs with 200 documents, taken in turns, the first uploads were faster now (18 ms, before 28 ms), and so were the last ones (35 ms, before 109 ms).
+
+**After v1.8.0** `semantic` search takes 7 ms instead of 16 ms and `hybrid` 11 ms instead of 20 ms with the same 1,000 documents, both measured one after the other. The last uploads take 17 ms instead of 15 ms, because the new vectors cover more text.
 
 The first search after an upload is slower, in every mode, because it builds the keyword index again.
 
@@ -114,7 +127,7 @@ This says that these attacks fail in this form. It does not say how a real model
 
 ## Tests
 
-1,589 passed, 0 failed, 31 skipped (they need PostgreSQL or optional packages).
+1,684 passed, 0 failed, 34 skipped (they need PostgreSQL or optional packages).
 
 ## Older numbers
 

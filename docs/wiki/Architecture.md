@@ -60,11 +60,11 @@ _search_cloud.py — CloudSearchMixin
 `FlamehavenFileSearch` supports three primary search modes:
 
 - **Keyword Mode** – ranked by BM25 over words and word forms, then parts of words.
-- **Semantic Mode** – ranked by the similarity of 384-dimensional vectors. The
+- **Semantic Mode** – ranked by the similarity of 1,000-dimensional vectors. The
   built-in ones (**Gravitas DSP Engine**) are hashes of words and parts of words:
-  they compare spelling, not meaning.
-- **Hybrid Mode** – BM25 + ChronosGrid semantic merged via Reciprocal Rank
-  Fusion (RRF, k=60; the vector ranking counts 0.3). See [Section 2a](#2a-bm25--rrf-hybrid-search) below.
+  they compare spelling, not meaning. Rare words of the question count more.
+- **Hybrid Mode** – BM25 + ChronosGrid semantic merged by their scores (the
+  vectors count 0.3). See [Section 2a](#2a-hybrid-search) below.
 
 ### LLM Provider Routing
 
@@ -90,7 +90,7 @@ The active provider and model are exposed at `/health` as `llm_provider` and
 `llm_model` (e.g. `"ollama/gemma4:27b"`), and in `/api/metrics` via
 `config.llm_provider` / `config.local_model`.
 
-### 2a. BM25 + RRF Hybrid Search
+### 2a. Hybrid Search
 
 **Implementation:** `engine/hybrid_search.py`
 
@@ -101,11 +101,11 @@ BM25 (k1=1.5, b=0.75)
   Lazy index per store — rebuilt only after uploads (_bm25_dirty flag)
   Corpus: main docs + chunk atoms (full 2-level coverage)
 
-RRF(d) = sum(weight_i / (k + rank_i))   k=60, rank from each result list
+score(d) = sum(weight_i * score_i(d) / best score_i)   BM25 1.0, vectors 0.3
 
 Fusion inputs:
-  List A: ChronosGrid semantic results  (similarity-ranked)
-  List B: BM25 scored results           (BM25 score-ranked)
+  List A: BM25 scored results           (10 by default)
+  List B: ChronosGrid semantic results  (20)
   ID key: stable URI string (collision-free across lists)
 
 Output: (top-k docs, confidence) via _get_doc_by_uri() + word_coverage()
@@ -133,16 +133,16 @@ Level 2 — Chunk atoms: `local://<store>/<quote(abs_path)>#c0001`
 - Registers in `_atom_store_docs[store_name][atom_uri]` for URI lookup
 - Both levels participate in BM25 corpus via `_rebuild_bm25()`
 
-### Gravitas DSP Engine (v2.0)
+### Gravitas DSP Engine (v3.0)
 
-Signed feature hashing of words (weight 2.0) and character n-grams (3-5) into 384
-dimensions, see [Gravitas_DSP_Engine.md](Gravitas_DSP_Engine.md).
+Signed feature hashing of the terms and parts of words into 1,000 dimensions, with more
+weight for the rare words of a question, see [Gravitas_DSP_Engine.md](Gravitas_DSP_Engine.md).
 
 ---
 
 ## 3. Storage
 
-- **Chronos-Grid** holds the vectors in memory, as `int8` (384 bytes each), separately
+- **Chronos-Grid** holds the vectors in memory, as `int8` (1,000 bytes each), separately
   for each store. Everything a search needs is in memory.
 - **`PERSIST_PATH`**: each store is one SQLite file. An upload writes only its own
   document, in one transaction: after a crash the store is as after the last complete
@@ -217,9 +217,9 @@ engine/
   parse_cache.py       — mtime-based parse result cache
   context_extractor.py — RAG chunk context window extractor
   text_chunker.py      — Structure-aware + token-aware RAG chunker (stdlib only)
-  hybrid_search.py     — BM25 + RRF fusion engine
+  hybrid_search.py     — BM25 + fusion with the vector ranking
   knowledge_atom.py    — Chunk-level atom indexing with fragment URIs
-  embedding_generator.py   — DSP v2.0 vectorizer
+  embedding_generator.py   — DSP v3.0 vectorizer
   chronos_grid.py      — Vector index + metadata store
   gravitas_pack.py     — Metadata compression
   intent_refiner.py    — Query analysis + search mode selection

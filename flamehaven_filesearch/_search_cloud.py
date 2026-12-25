@@ -6,6 +6,7 @@ Extracted from core.py. Eliminates duplicated param/store/vector/driftlock block
 import logging
 from typing import Any, Dict, List, Optional
 
+from ._search_local import VECTOR_HITS, VECTOR_HITS_HYBRID
 from .guard import AnswerFilter, clean_text
 
 try:
@@ -52,16 +53,26 @@ class CloudSearchMixin:
             "message": f"Store '{store_name}' not found. Create it first.",
         }
 
+    def _question_vector(self, store_name: str, question: str) -> Any:
+        """The vector of a question; words that are rare in the store weigh more."""
+        return self.embedding_generator.generate(
+            question, self._word_importance(store_name)
+        )
+
     def _query_vector_backend(
-        self, store_name: str, query_vec: Any, backend_choice: str
+        self,
+        store_name: str,
+        query_vec: Any,
+        backend_choice: str,
+        top_k: int = VECTOR_HITS,
     ) -> list:
         """Query postgres or fall back to ChronosGrid."""
         if backend_choice == "postgres" and self.vector_store:
             try:
-                return self.vector_store.query(store_name, query_vec, top_k=5)
+                return self.vector_store.query(store_name, query_vec, top_k)
             except Exception as e:
                 logger.warning("Vector store query failed: %s", e)
-        return self._seek_store_vectors(store_name, query_vec, top_k=5)
+        return self._seek_store_vectors(store_name, query_vec, top_k)
 
     def _seek_store_vectors(self, store_name: str, query_vec: Any, top_k: int) -> list:
         """Nearest vectors of one store; all stores share the ChronosGrid."""
@@ -166,9 +177,12 @@ class CloudSearchMixin:
         semantic_results = []
         backend_choice = self._resolve_vector_backend(vector_backend)
         if search_mode in ["semantic", "hybrid"]:
-            q_vec = self.embedding_generator.generate(refined)
+            q_vec = self._question_vector(store_name, refined)
             semantic_results = self._query_vector_backend(
-                store_name, q_vec, backend_choice
+                store_name,
+                q_vec,
+                backend_choice,
+                VECTOR_HITS_HYBRID if search_mode == "hybrid" else VECTOR_HITS,
             )
 
         if self._use_provider_rag:
@@ -255,8 +269,9 @@ class CloudSearchMixin:
         if self._use_provider_rag and self._llm_provider:
             hits = self._query_vector_backend(
                 store_name,
-                self.embedding_generator.generate(refined),
+                self._question_vector(store_name, refined),
                 self._resolve_vector_backend(None),
+                VECTOR_HITS_HYBRID,
             )
             with self._index_lock:
                 docs, _, _ = self._retrieve_for_prompt(
@@ -325,6 +340,7 @@ class CloudSearchMixin:
             image_bytes,
             self.config.multimodal_text_weight,
             self.config.multimodal_image_weight,
+            self._word_importance(store_name),
         )
         backend_choice = self._resolve_vector_backend(vector_backend)
         semantic_results = self._query_vector_backend(

@@ -1,14 +1,14 @@
 """
 Tests for:
 - BM25 engine (hybrid_search.py)
-- Reciprocal Rank Fusion
+- Fusion of the BM25 and the vector ranking
 - KnowledgeAtom chunk indexing (knowledge_atom.py)
 - _build_snippet keyword fallback
 - _fallback_sources semantic mode answer generation
 """
 
 import pytest
-from flamehaven_filesearch.engine.hybrid_search import BM25, reciprocal_rank_fusion
+from flamehaven_filesearch.engine.hybrid_search import BM25, score_fusion
 from flamehaven_filesearch.engine.knowledge_atom import _chunk_text, chunk_and_inject
 from flamehaven_filesearch.core import FlamehavenFileSearch
 
@@ -86,54 +86,35 @@ class TestBM25:
 
 
 # ---------------------------------------------------------------------------
-# RRF
+# Fusion of two rankings
 # ---------------------------------------------------------------------------
 
 
-class TestRRF:
-    def test_basic_fusion(self):
-        list_a = [{"id": "doc1", "score": 1.0}, {"id": "doc2", "score": 0.5}]
-        list_b = [{"id": "doc2", "score": 1.0}, {"id": "doc3", "score": 0.8}]
-        result = reciprocal_rank_fusion([list_a, list_b], k=60, top_k=3)
-        ids = [r["id"] for r in result]
-        # doc2 appears in both lists → should rank high
-        assert "doc2" in ids
-        assert result[0]["id"] == "doc2"
+def _ranked(**scores):
+    return [{"id": i, "score": s} for i, s in scores.items()]
 
-    def test_top_k_respected(self):
-        lists = [[{"id": f"doc{i}", "score": float(10 - i)} for i in range(10)]]
-        result = reciprocal_rank_fusion(lists, k=60, top_k=3)
-        assert len(result) == 3
 
-    def test_empty_lists(self):
-        result = reciprocal_rank_fusion([[], []], k=60, top_k=5)
-        assert result == []
+class TestScoreFusion:
+    def test_in_both_lists_comes_first(self):
+        found = score_fusion([_ranked(a=1.0, b=0.9), _ranked(b=8, c=7)], [1.0, 1.0])
+        assert [item["id"] for item in found] == ["b", "a", "c"]
 
-    def test_single_list(self):
-        lst = [{"id": "a", "score": 1.0}, {"id": "b", "score": 0.5}]
-        result = reciprocal_rank_fusion([lst], k=60, top_k=2)
-        assert result[0]["id"] == "a"
+    def test_a_clear_winner_stays_first(self):
+        """Ranks alone would not tell that "a" is far better than "b"."""
+        keyword, vectors = _ranked(a=20.0, b=5.0), _ranked(b=0.31, c=0.3, a=0.29)
+        assert score_fusion([keyword, vectors], [1.0, 0.3])[0]["id"] == "a"
 
-    def test_string_uri_ids(self):
-        """RRF must handle string URIs (not just integers)."""
-        list_a = [{"id": "local://store/path%2Fdoc.txt", "score": 1.0}]
-        list_b = [{"id": "local://store/path%2Fdoc.txt", "score": 0.9}]
-        result = reciprocal_rank_fusion([list_a, list_b], k=60, top_k=1)
-        assert result[0]["id"] == "local://store/path%2Fdoc.txt"
+    def test_scale_of_a_list_does_not_matter(self):
+        small = score_fusion([_ranked(a=0.2, b=0.1), _ranked(b=3.0)], [1.0, 0.3])
+        large = score_fusion([_ranked(a=200, b=100), _ranked(b=0.03)], [1.0, 0.3])
+        assert small == large
 
-    def test_scores_are_positive(self):
-        lists = [[{"id": "x", "score": 1.0}]]
-        result = reciprocal_rank_fusion(lists, k=60, top_k=1)
-        assert result[0]["score"] > 0
+    def test_top_k(self):
+        assert len(score_fusion([_ranked(a=3, b=2, c=1)], [1.0], top_k=2)) == 2
 
-    def test_k_parameter_smoothing(self):
-        """Higher k reduces score spread."""
-        lst = [{"id": "a", "score": 1.0}, {"id": "b", "score": 0.5}]
-        res_low_k = reciprocal_rank_fusion([lst], k=1, top_k=2)
-        res_high_k = reciprocal_rank_fusion([lst], k=1000, top_k=2)
-        spread_low = res_low_k[0]["score"] - res_low_k[1]["score"]
-        spread_high = res_high_k[0]["score"] - res_high_k[1]["score"]
-        assert spread_low > spread_high
+    def test_nothing_found(self):
+        assert score_fusion([[], []], [1.0, 0.3]) == []
+        assert score_fusion([_ranked(a=0.0)], [1.0]) == [{"id": "a", "score": 0.0}]
 
 
 # ---------------------------------------------------------------------------

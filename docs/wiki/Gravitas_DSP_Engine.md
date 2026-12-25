@@ -1,4 +1,4 @@
-# Gravitas DSP Engine (v2.0)
+# Gravitas DSP Engine (v3.0)
 
 The **Gravitas Deterministic Semantic Projection (DSP)** engine makes the built-in vectors: hashes of words and parts of words. They find similar spelling, not similar meaning. For meaning, use Ollama embeddings (`EMBEDDING_PROVIDER=ollama`).
 
@@ -18,12 +18,18 @@ Traditional semantic search relies on transformer models (BERT, RoBERTa) which r
 ## 2. Algorithm Details
 
 ### Normalization of Input Text
-Text is lowercased, whitespace is collapsed, and it is cut to the first **512 characters**. Every character other than letters, digits, `_`, whitespace, `.`, `-` and `/` is removed. Texts that differ only in removed symbols therefore get the same vector: `C++ guide` and `C# guide`, or `p <= 0.05` and `p > 0.05`.
+Text is lowercased, whitespace is collapsed, and it is cut to the first **4,000 characters** (a chunk has about 800, and of a whole document 2,000 are used). Every character other than letters, digits, `_`, whitespace, `.`, `-` and `/` is removed. Texts that differ only in removed symbols therefore get the same vector: `C++ guide` and `C# guide`, or `p <= 0.05` and `p > 0.05`.
 
-### Feature Extraction
-1. **Word Tokens**: Words of two or more characters are weighted 2.0x.
-2. **Character N-grams**: Slides a 3-5 character window across the text to capture sub-word semantics and typo tolerance.
-3. **Signed Hashing**: Features are hashed into 384 dimensions. To mitigate collisions, a signed bit determines if the feature increments or decrements the dimension's value.
+### Features of a Word
+1. **Terms**: the same ones as in the keyword index. "change" and "changing" share a term, and Korean words are taken in pairs of syllables, so that spacing does not matter.
+2. **Parts**: runs of 3 to 5 characters of the word with its edges marked (2 to 3 in Korean, whose words are short). They find typing errors and compounds.
+3. **Signed Hashing**: each term and part goes to one of 1,000 dimensions. A sign from the same hash decides whether it adds or subtracts, so that collisions cancel out on average.
+
+### Weight of a Word
+- Half of a word's weight is in its terms and half in its parts. A long word counts as much as a short one, although it has more parts.
+- A word that is repeated n times counts √n.
+- Common words ("the", "how", also in other languages) count 0.3.
+- **In a question, each word also counts by how rare it is in the store that is searched**: 1 if no document has it, less the more passages do. This is the part of BM25 that vectors lack. It is only applied to the question: the vector of a document stays the same when others are added.
 
 ### Vector Normalization
 - Vectors are L2-normalized to ensure all embeddings lie on the unit hypersphere, making Cosine Similarity equivalent to Dot Product.
@@ -36,8 +42,8 @@ Chronos-Grid stores vectors as **int8** by default (`enable_vector_quantization`
 
 - **Mapping**: Each vector is scaled so that its largest absolute value becomes 127, then rounded to integers in `[-127, 127]`.
 - **Scale**: The scale is not stored. Cosine similarity depends only on a vector's direction, so scores do not depend on the other vectors in the grid or on the order they were added.
-- **Memory**: 384 bytes per vector instead of 1536 (float32).
-- **Similarity**: With NumPy, vectors are converted back to float32 before cosine similarity is computed, so quantization saves memory, not search time.
+- **Memory**: 1,000 bytes per vector instead of 4,000 (float32).
+- **Similarity**: Only the dimensions that the question uses are compared, a few hundred of the 1,000.
 
 ---
 
@@ -45,8 +51,8 @@ Chronos-Grid stores vectors as **int8** by default (`enable_vector_quantization`
 
 Chronos-Grid is the in-memory index for DSP vectors:
 
-- **Storage**: Searches use the vectors in memory. With `PERSIST_PATH` set, documents are saved in one SQLite file per store and their vectors in one file, `vectors-<version>.bin` (needs NumPy). A vector that is missing there is generated again on startup, so the file can be deleted at any time.
-- **PostgreSQL**: With `VECTOR_BACKEND=postgres`, vectors are also written to the database and semantic search uses them there. The vectors in memory are generated again on startup.
+- **Storage**: Searches use the vectors in memory. With `PERSIST_PATH` set, documents are saved in one SQLite file per store and their vectors in one file, `vectors-<version>.bin` (needs NumPy), with the same int8 values as in memory. A vector that is missing there is generated again on startup, so the file can be deleted at any time. After an upgrade that changes the vectors, all of them are generated again at the first start.
+- **PostgreSQL**: With `VECTOR_BACKEND=postgres`, vectors are also written to the database and semantic search uses them there. The vectors in memory are generated again on startup. If the table holds vectors of another version or model, it is made anew at the start, in one transaction. Several servers on one database should therefore be upgraded together.
 
 ---
 
@@ -61,15 +67,15 @@ gen = EmbeddingGenerator()
 # Project text to vector
 vector = gen.generate("SR9 resonance and DI2 capsule integrity check")
 
-# Result: 384 values, float32 ndarray with NumPy, List[float] without it
+# Result: 1,000 values, float32 ndarray with NumPy, List[float] without it
 ```
 
 ## 6. Comparison with Transformers
 
-| Feature | BERT/Transformer | **Gravitas DSP v2.0** |
+| Feature | BERT/Transformer | **Gravitas DSP v3.0** |
 |---------|------------------|----------------------|
 | Memory | 500MB - 2GB | **< 10MB** |
 | GPU Required | Recommended | **No** |
-| Latency | ~50ms / doc | a few ms per 512 characters (one Windows PC) |
+| Latency | ~50ms / doc | under 1 ms per passage of 800 characters (one Windows PC) |
 | Typing errors | Depends on the model | Found through shared parts of words |
 | Finds other words for the same thing | Yes | **No** ([measured](Benchmarks.md#accuracy)) |

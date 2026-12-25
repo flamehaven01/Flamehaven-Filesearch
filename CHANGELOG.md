@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **The built-in vectors are new, so all of them are computed once more at the first
+  start**: about 10 seconds for 12,600 passages. Nothing needs to be uploaded again. With
+  `VECTOR_BACKEND=postgres` the table is made anew in one transaction; upgrade all servers
+  that share a database together.
+
 ### Added
 
 - `missing_words` in search results: the words of the question that the first document
@@ -18,17 +25,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`semantic` search finds the right document far more often**, still without a model:
+  86% instead of 56% of the questions in the main benchmark, 81% instead of 46% of 450
+  real Korean questions. Rare words of the question now count more than common ones,
+  long words no longer drown short ones, Korean spacing does not matter, and the vectors
+  cover the whole passage instead of its first 512 characters. They still compare
+  spelling, not meaning ([Benchmarks.md](docs/wiki/Benchmarks.md#accuracy)).
+- `hybrid` search adds up scores instead of ranks, so that a document which is by far the
+  best in one ranking stays first.
+- `semantic` search is about twice as fast with 12,600 passages (22 ms instead of 45 ms),
+  although a vector has 1,000 values instead of 384. The file with the vectors is a third
+  smaller; in memory a vector takes 1,000 bytes instead of 384.
 - **Korean search no longer depends on spacing.** Nouns that the question writes together
   and the document apart, or the other way round, are found in `keyword` and `hybrid`
   search: 95% instead of 29% of such questions get the right document first. A part of a
-  long name finds the whole name. No dictionary and no new dependency; stored files stay
-  valid. The index of a Korean store takes about half as much memory again
+  long name finds the whole name. No dictionary and no new dependency. The
+  index of a Korean store takes about half as much memory again
   ([Benchmarks.md](docs/wiki/Benchmarks.md#accuracy)).
 - The tests on macOS run every night instead of with every change, because GitHub often
   has no free macOS computer.
 
+### Removed
+
+- In `flamehaven_filesearch.engine`: `reciprocal_rank_fusion`, replaced by
+  `score_fusion`, and `hybrid_search`, which the program itself never called.
+- The `lang` argument of `EmbeddingGenerator.generate`: the script of each word decides.
+
 ### Fixed
 
+- PostgreSQL: vectors of an older version or another model stayed in the table and were
+  compared with new ones, or kept new ones out if the length differed.
 - Long Korean names with a syllable that also makes verbs ("do", "become") were cut off
   in the index, so that the rest of the name was not found.
 - Korean words such as "tell me" lowered `search_confidence`; the English ones did not.

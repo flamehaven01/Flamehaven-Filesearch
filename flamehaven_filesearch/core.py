@@ -7,7 +7,7 @@ Intent-Refiner (query optimization)
 
 import logging
 import threading
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 try:
     from google import genai as google_genai
@@ -156,7 +156,9 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
             self.config, vision_modal=vision_modal
         )
         self.vector_store = create_vector_store(
-            self.config, self.embedding_generator.vector_dim
+            self.config,
+            self.embedding_generator.vector_dim,
+            self.embedding_generator.MODEL_ID,
         )
         chronos_config = ChronosConfig(
             vector_index_backend=self.config.vector_index_backend,
@@ -210,6 +212,9 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
         # Restore persisted stores on startup (if PERSIST_PATH is set)
         if self._persistence and not self._use_native_client:
             self._restore_from_persistence()
+
+        if self.vector_store and self.vector_store.outdated():
+            self._renew_vector_store()
 
         logger.info(
             "FLAMEHAVEN FileSearch initialized with model: %s (mode=%s)",
@@ -365,6 +370,19 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
             self._db_revisions[store_name] = revision
             self._bm25_dirty.add(store_name)
 
+    def _renew_vector_store(self) -> None:
+        """Compute the vectors in PostgreSQL again, all of them in one transaction."""
+        logger.warning("Vectors in PostgreSQL are of another kind, computing them anew")
+
+        def stores():
+            for name, docs in self._local_store_docs.items():
+                parts = {doc["uri"]: doc for doc in docs}
+                parts.update(self._atom_store_docs.get(name, {}))
+                rows = [self._vector_row(uri, d, name) for uri, d in parts.items()]
+                yield name, [row for row in rows if row]
+
+        self.vector_store.replace_all(stores())
+
     # ── Persistence helpers ────────────────────────────────────────────────────
 
     def _inject_into_chronos(
@@ -375,18 +393,29 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
         vectors: Optional["_SavedVectors"] = None,
     ) -> None:
         """Inject the doc with the vector of its content into ChronosGrid."""
-        content = (doc.get("content") or "")[:2000]
-        if not content:
-            return
-        vec = (vectors or self.embedding_generator).generate(content)
-        if uri:
-            essence = {
-                "file_name": doc.get("title", ""),
-                "store": store_name,
-                "uri": uri,
-                **(doc.get("metadata") or {}),
-            }
+        row = self._vector_row(uri, doc, store_name, vectors)
+        if row:
+            uri, vec, essence = row
             self.chronos_grid.inject_essence(uri, essence, vec)
+
+    def _vector_row(
+        self,
+        uri: str,
+        doc: Dict[str, Any],
+        store_name: str,
+        vectors: Optional["_SavedVectors"] = None,
+    ) -> Optional[Tuple[str, Any, Dict[str, Any]]]:
+        """A doc or chunk as the vector indexes hold it: uri, vector, essence."""
+        content = (doc.get("content") or "")[:2000]
+        if not (content and uri):
+            return None
+        essence = {
+            "file_name": doc.get("title", ""),
+            "store": store_name,
+            "uri": uri,
+            **(doc.get("metadata") or {}),
+        }
+        return uri, (vectors or self.embedding_generator).generate(content), essence
 
     def _restore_store_docs(
         self,
