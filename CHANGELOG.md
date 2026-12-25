@@ -22,6 +22,11 @@ Found by using v1.7.0 with 216 real documents (papers, notes, long chat logs).
   start after the upgrade still generates them. The file can be deleted at any time.
 - Vectors are generated faster. They are the same as before.
 
+### Removed
+
+- Documents with "external" or "paper core" in their path no longer get a lower score
+  (since v1.6.3). It put right answers behind others and could not be switched off.
+
 ### Fixed
 
 - PDFs from Google Docs: words without a real space between them were stored as one long

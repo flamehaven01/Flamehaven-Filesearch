@@ -425,7 +425,7 @@ class TestExactFilePostFilter:
 
 
 # ---------------------------------------------------------------------------
-# _lexical_alignment_boost, _external_reference_penalty
+# _lexical_alignment_boost
 # ---------------------------------------------------------------------------
 
 
@@ -443,24 +443,6 @@ class TestLexicalBoost:
     def test_empty_query(self, searcher):
         doc = _make_doc("A", "x")
         assert searcher._lexical_alignment_boost(doc, "") == 0.0
-
-    def test_external_penalty_applied(self, searcher):
-        doc = _make_doc(
-            "Some Paper", "content", file_path="/vault/000 외부 논문 핵심/paper.md"
-        )
-        penalty = searcher._external_reference_penalty(doc, "unrelated query")
-        assert penalty > 0.0
-
-    def test_external_penalty_zero_when_query_in_title(self, searcher):
-        doc = _make_doc(
-            "Some Paper", "content", file_path="/vault/000 외부 논문 핵심/some paper.md"
-        )
-        penalty = searcher._external_reference_penalty(doc, "some paper")
-        assert penalty == 0.0
-
-    def test_no_external_path(self, searcher):
-        doc = _make_doc("A", "x", file_path="/vault/notes/a.md")
-        assert searcher._external_reference_penalty(doc, "query") == 0.0
 
 
 # ---------------------------------------------------------------------------

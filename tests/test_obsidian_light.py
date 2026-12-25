@@ -214,40 +214,20 @@ def test_bm25_ranked_uses_filename_lexical_signal(offline_obsidian_searcher, tmp
     assert top_doc["title"] == "Collatz and Consciousness.md"
 
 
-def test_semantic_rerank_penalizes_external_reference_folder(
-    offline_obsidian_searcher, tmp_path
-):
-    internal_path = tmp_path / "Ai Identity Experiment.md"
-    internal_path.write_text(
-        "# Ai Identity Experiment\n"
-        "Internal vault note with the main experiment framing.\n",
-        encoding="utf-8",
-    )
-    external_dir = tmp_path / "000 외부 논문 핵심"
-    external_dir.mkdir()
-    external_path = external_dir / "support.md"
-    external_path.write_text(
-        "# Support Note\n"
-        "AI identity experiment support material from external references.\n",
-        encoding="utf-8",
-    )
+@pytest.mark.parametrize("folder", ["external", "Paper Core"])
+def test_no_folder_name_lowers_a_document(offline_obsidian_searcher, tmp_path, folder):
+    searcher = offline_obsidian_searcher
+    uris = []
+    for place in ("notes", folder):
+        path = tmp_path / place / "support.md"
+        path.parent.mkdir()
+        path.write_text(f"# Support\nHow glaciers move, {place}.\n", encoding="utf-8")
+        searcher.upload_file(str(path), store_name="vault")
+        uris.append(f"local://vault/{quote(str(path.resolve()), safe='')}")
 
-    offline_obsidian_searcher.upload_file(str(internal_path), store_name="vault")
-    offline_obsidian_searcher.upload_file(str(external_path), store_name="vault")
-
-    internal_uri = f"local://vault/{quote(str(internal_path.resolve()), safe='')}"
-    external_uri = f"local://vault/{quote(str(external_path.resolve()), safe='')}"
-
-    ranked = offline_obsidian_searcher._collect_sem_ranked(
-        "vault",
-        [
-            ({"uri": external_uri}, 0.91),
-            ({"uri": internal_uri}, 0.88),
-        ],
-        "AI identity experiment",
-    )
-
-    assert ranked[0]["id"] == internal_uri
+    hits = [({"uri": uri}, 0.9) for uri in uris]
+    ranked = searcher._collect_sem_ranked("vault", hits, "glaciers")
+    assert len({item["score"] for item in ranked}) == 1 and len(ranked) == 2
 
 
 def test_keyword_search_uses_lexical_backstop_for_title_prefix(

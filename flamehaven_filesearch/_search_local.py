@@ -114,7 +114,6 @@ class LocalSearchMixin:
                 if doc:
                     adjusted += self._lexical_alignment_boost(doc, query)
                     adjusted += self._folder_topic_prior(doc, query)
-                    adjusted -= self._external_reference_penalty(doc, query)
                 ranked.append({"id": uri, "score": adjusted})
         ranked.sort(key=lambda x: x["score"], reverse=True)
         return self._cluster_ranked_entries(store_name, ranked, max_per_cluster=2)
@@ -601,24 +600,6 @@ class LocalSearchMixin:
             )
         return boost
 
-    def _external_reference_penalty(self, doc: Dict[str, Any], query: str) -> float:
-        path_text = self._doc_uri_path(doc).lower()
-        if not path_text:
-            return 0.0
-        external_markers = [
-            "000 외부 논문 핵심",
-            "external",
-            "paper core",
-        ]
-        if not any(marker in path_text for marker in external_markers):
-            return 0.0
-
-        title = self._doc_title(doc).lower()
-        query_text = (query or "").strip().lower()
-        if query_text and query_text in title:
-            return 0.0
-        return 0.6
-
     def _build_bm25_corpus_text(self, doc: Dict[str, Any]) -> str:
         title = self._doc_title(doc)
         headings = self._doc_headings(doc)
@@ -688,7 +669,6 @@ class LocalSearchMixin:
             if doc:
                 adjusted += 0.06 * self._lexical_alignment_boost(doc, query)
                 adjusted += self._folder_topic_prior(doc, query)
-                adjusted -= 0.25 * self._external_reference_penalty(doc, query)
             ranked.append({"id": uri, "score": adjusted})
         ranked.sort(key=lambda x: x["score"], reverse=True)
         return self._cluster_ranked_entries(store_name, ranked, max_per_cluster=2)

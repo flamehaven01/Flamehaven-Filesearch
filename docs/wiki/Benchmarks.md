@@ -95,7 +95,7 @@ This says that these attacks fail in this form. It does not say how a real model
 
 | Documents | Right document first: `keyword` / `semantic` / `hybrid` | Search over HTTP, `hybrid` | Upload |
 |---|---|---|---|
-| 21 files in `docs/` | 84% / 52% / 76% | 16 ms | 105 ms |
+| 21 files in `docs/` | 88% / 51% / 79% | 28 ms | 241 ms |
 | 247 private files, 40 of them PDF | 87% / 43% / 85% | 155 ms (354 ms in an earlier run) | 358 ms |
 
 ## Tests
