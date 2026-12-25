@@ -212,43 +212,35 @@ class TestBatchSearchAPI:
 # ============================================================================
 
 
+@pytest.mark.skipif(not HAS_REDIS_CACHE, reason="redis package not installed")
 class TestRedisCacheBackend:
-    """Test Redis cache backend"""
+    """With a real Redis server (in CI)"""
 
-    @pytest.mark.skipif(not HAS_REDIS_CACHE, reason="redis package not installed")
-    def test_redis_cache_basic_operations(self):
-        """Test basic Redis cache operations"""
+    @pytest.fixture
+    def cache(self):
         try:
-            cache = RedisCache(host="localhost", port=6379, password=None)
+            cache = RedisCache(host="localhost", port=6379, db=9)
         except Exception:
             pytest.skip("Redis not available")
+        cache.clear()
+        yield cache
+        cache.clear()
+        cache.close()
 
-        # Test set/get (may fail if Redis not running, but that's ok for this test)
-        try:
-            cache.set("test_key", "test_value")
-            value = cache.get("test_key")
-            # If Redis is available, check value
-            if value is not None:
-                assert value == "test_value"
-        except Exception:
-            # Redis not running is acceptable for this test
-            pytest.skip("Redis not available")
+    def test_a_value_comes_back_and_can_be_deleted(self, cache):
+        assert cache.set("key", {"answer": "a", "sources": [1, 2]})
+        assert cache.get("key") == {"answer": "a", "sources": [1, 2]}
+        assert cache.stats()["items"] == 1
+        assert cache.delete("key")
+        assert cache.get("key") is None
 
-    @pytest.mark.skipif(not HAS_REDIS_CACHE, reason="redis package not installed")
-    def test_redis_cache_has_namespace_isolation(self):
-        """Test that Redis cache uses namespace isolation"""
-        try:
-            cache = RedisCache(host="localhost", port=6379, password=None)
-        except Exception:
-            pytest.skip("Redis not available")
-
-        try:
-            # Should use flamehaven: prefix for keys
-            cache.set("test_key", "test_value")
-            # Verify namespace is used (implementation detail)
-            assert hasattr(cache, "namespace")
-        except Exception:
-            pytest.skip("Redis not available")
+    def test_clear_leaves_the_keys_of_other_programs(self, cache):
+        cache.client.set("other-program", "stays")
+        cache.set("key", "goes")
+        assert cache.clear()
+        assert cache.get("key") is None
+        assert cache.client.get("other-program") == "stays"
+        cache.client.delete("other-program")
 
 
 # ============================================================================

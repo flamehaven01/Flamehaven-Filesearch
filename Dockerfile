@@ -2,7 +2,7 @@
 # Phase 2: Semantic Search with DSP v2.0 Algorithm
 # Zero ML dependencies - Pure algorithmic implementation
 
-FROM python:3.11-slim
+FROM python:3.13-slim
 
 # Metadata
 LABEL maintainer="Flamehaven Team"
