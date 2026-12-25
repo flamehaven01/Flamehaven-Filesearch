@@ -7,8 +7,10 @@ import math
 import re
 from collections import Counter, defaultdict
 from functools import lru_cache
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+
+_WORD = re.compile(r"[a-z0-9]+|[\uac00-\ud7a3]+")
 
 # Korean particles, attached to the word before them: longer ones, one syllable
 # ones, and those of the latter that rarely end a word of two syllables
@@ -37,10 +39,11 @@ _ENDINGS = (
     "\uc774\uba74",
     "\ub098\uc694",
 )
-# A noun made into a verb with "do" or "become": the noun is what counts
+# A noun made into a verb with "do" or "become": the noun is what counts. No more
+# than two syllables follow, or the ends of long names would be cut off
 _VERB = re.compile(
     "(.{2,}?)[\ud558\ud574\ud588\ud560\ud55c\ud569"
-    "\ub418\ub3fc\ub41c\ub420\ub429\ub410].*"
+    "\ub418\ub3fc\ub41c\ub420\ub429\ub410].{0,2}"
 )
 
 
@@ -60,11 +63,15 @@ def _without_particle(word: str) -> str:
     return word
 
 
-def _korean_stem(word: str) -> str:
+def _without_ending(word: str) -> str:
     for ending in _ENDINGS:
         if word.endswith(ending) and len(word) > len(ending) + 1:
-            word = word[: -len(ending)]
-            break
+            return word[: -len(ending)]
+    return word
+
+
+def _korean_stem(word: str) -> str:
+    word = _without_ending(word)
     verb = _VERB.fullmatch(word)
     return _without_particle(verb.group(1) if verb else word)
 
@@ -96,6 +103,26 @@ def _stem(word: str) -> str:
     return word
 
 
+def _pairs(word: str) -> List[str]:
+    """
+    What is looked up for a stem: a Korean one in overlapping pairs of syllables.
+
+    Korean nouns are written together or apart as the writer likes. Pairs find
+    "refund period" in "refundperiod" and the other way round, without a dictionary.
+    """
+    if word < "\uac00" or len(word) < 3:
+        return [word] if word else []
+    return [word[i : i + 2] for i in range(len(word) - 1)]
+
+
+@lru_cache(maxsize=65536)
+def _terms(word: str) -> Tuple[str, ...]:
+    """The index terms of a word. Nothing but particles and endings is left out."""
+    if word >= "\uac00":
+        return tuple(_pairs(_without_particle(_without_ending(word))))
+    return (_stem(word),)
+
+
 class BM25:
     """
     BM25 probabilistic ranking (k1=1.5, b=0.75).
@@ -114,8 +141,13 @@ class BM25:
 
     @staticmethod
     def _tokenize(text: str) -> List[str]:
-        # Korean (\uac00-\ud7a3) + English + digits; lowercase
-        words = re.findall(r"[a-z0-9]+|[\uac00-\ud7a3]+", text.lower())
+        words = _WORD.findall(text.lower())
+        return [term for word in words for term in _terms(word)]
+
+    @staticmethod
+    def stems(text: str) -> List[str]:
+        """The words of a question, each in the form that other forms start with."""
+        words = _WORD.findall(text.lower())
         return [stem for stem in map(_stem, words) if stem]
 
     @classmethod
@@ -143,32 +175,42 @@ class BM25:
         }
 
     def score(self, query: str, doc_id: int) -> float:
-        return self._score_terms(self._tokenize(query), doc_id)
+        return self._score_terms(self._weights(query), doc_id)
 
-    def _score_terms(self, terms: List[str], doc_id: int) -> float:
+    @staticmethod
+    def _weights(query: str) -> Dict[str, float]:
+        """The terms of a question. The n pairs of a long word count 1/sqrt(n) each,
+        or a long verb would outweigh the short nouns that matter."""
+        weights: Dict[str, float] = defaultdict(float)
+        for word in _WORD.findall(query.lower()):
+            terms = _terms(word)
+            for term in terms:
+                weights[term] += len(terms) ** -0.5
+        return weights
+
+    def _score_terms(self, terms: Dict[str, float], doc_id: int) -> float:
         if doc_id >= len(self.doc_freqs) or not self.avgdl:
             return 0.0
         tf_map = self.doc_freqs[doc_id]
         dl = self.doc_len[doc_id]
         s = 0.0
-        for tok in terms:
+        for tok, weight in terms.items():
             if tok not in tf_map:
                 continue
             tf = tf_map[tok]
             idf = self.idf.get(tok, 0.0)
             num = tf * (self.k1 + 1)
             den = tf + self.k1 * (1 - self.b + self.b * (dl / self.avgdl))
-            s += idf * (num / den)
+            s += weight * idf * (num / den)
         return s
 
     def search(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
-        terms = [tok for tok in self._tokenize(query) if tok in self.idf]
-        candidates = {
-            i for tok in set(terms) for i, f in enumerate(self.doc_freqs) if tok in f
-        }
-        scores = [
-            {"id": i, "score": self._score_terms(terms, i)} for i in sorted(candidates)
+        terms = {t: w for t, w in self._weights(query).items() if t in self.idf}
+        wanted = terms.keys()
+        candidates = [
+            i for i, f in enumerate(self.doc_freqs) if not wanted.isdisjoint(f.keys())
         ]
+        scores = [{"id": i, "score": self._score_terms(terms, i)} for i in candidates]
         scores.sort(key=lambda x: x["score"], reverse=True)
         return scores[:top_k]
 

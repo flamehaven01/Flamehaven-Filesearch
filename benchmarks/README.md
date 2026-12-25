@@ -50,9 +50,10 @@ A set stops being a fair test as soon as somebody changes the search because of 
 | `first` | Used while the search was improved in December 2026: results are too good |
 | `second` | Written before it was measured, then used to choose the word forms and the weight of the vectors |
 | `third` | Written before these changes and not looked at while making them; afterwards used to choose how `low_confidence` is computed |
-| `fourth` | Written before that and not used for it. Measured once, on 2026-12-24 |
+| `fourth` | Written before that and not used for it. Its Korean questions helped to choose the weight of long Korean words afterwards; the English ones are unused |
+| `spacing` | The Korean questions of the other sets with nouns written together or apart, made by a program. Used to check that spacing does not matter |
 
-Before the next change that is tuned on `fourth`, write a fifth set.
+Before the next change that is tuned on `fourth`, write another set.
 
 `no_answer` questions are about something else than all documents. `near_miss` questions (only in `fourth`) are about the topic of a document that does not have the answer. `low_confidence` in the result is the share of answers with that mark, for `hybrid`; a useful mark is on few right and on most wrong answers.
 

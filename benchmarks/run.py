@@ -572,7 +572,7 @@ def options():
         if name in ("accuracy", "dogfood"):
             part.add_argument("--misses", action="store_true", help="print them")
         if name == "accuracy":
-            sets = ["first", "second", "third", "fourth"]
+            sets = ["first", "second", "third", "fourth", "spacing"]
             part.add_argument("--sets", nargs="+", choices=sets, default=sets)
         if name == "speed":
             part.add_argument("--documents", type=int, default=1000)

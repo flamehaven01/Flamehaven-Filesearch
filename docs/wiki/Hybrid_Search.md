@@ -56,7 +56,12 @@ results = bm25.search("document text", top_k=5)
 **Tokenizer:** `re.findall(r"[a-z0-9]+|[\uac00-\ud7a3]+", text.lower())`.
 Then the forms of a word are reduced to one, in documents and in questions alike:
 - English endings: "change", "changes", "changed" and "changing" match each other
-- Korean particles, sentence endings, and verbs made with "하다" or "되다" (the noun counts)
+- Korean particles and sentence endings are left out
+
+Korean words are then looked up as overlapping pairs of syllables: "환불기간" as "환불",
+"불기" and "기간". So "환불 기간" finds "환불기간" and the other way round, and "해운대" finds
+"부산해운대호텔". The pairs of one word of the question share its weight: each of n pairs
+counts 1/√n.
 
 These are fixed rules without a dictionary. Irregular forms ("went") and other words
 for the same thing ("CFO" for "chief financial officer") are not matched.
@@ -178,7 +183,9 @@ confidence = weight of the question's words in the best passage
 weight     = 1 + ln((N + 1) / (n + 1))     # N passages, n of them have the word
 ```
 
-- Words are compared as in the keyword search ("changes" finds "change").
+- Words are compared as in the keyword search ("changes" finds "change"). A Korean word
+  is there if more than half of its pairs are; of verbs made with "하다" or "되다" only the
+  noun counts.
 - Words that any question has ("what", "how long", "is there", also in Korean) do not
   count, unless the question has no others.
 - Only one passage of a long document counts at a time: words that are spread over

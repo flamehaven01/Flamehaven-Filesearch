@@ -15,7 +15,7 @@ import re
 import statistics
 from typing import Container, Counter, Dict, Iterable, List, Tuple
 
-from .hybrid_search import BM25
+from .hybrid_search import BM25, _pairs
 
 # -- Tuning constants --
 _THETA_PASS: float = 0.75  # confidence above this -> PASS
@@ -26,7 +26,7 @@ _MOMENTUM: float = 0.70  # EMA weight on current alpha
 
 # Every question has some of these, whatever it is about
 _QUESTION_WORDS = frozenset(
-    BM25.count_terms(
+    BM25.stems(
         "a an and are as at be been but by can cannot could did do does for from had "
         "has have he her his how i if in into is it its just may me might must my no "
         "not of on or our she should so than that the their them then there these "
@@ -55,14 +55,24 @@ def word_coverage(question: str, passages: Iterable[Counter], index: BM25) -> fl
     is rare in `index` counts more than a common one, and one that is in no
     document counts most. Words that every question has do not count.
     """
-    terms = list(dict.fromkeys(BM25.count_terms(question)))
-    terms = [t for t in terms if t not in _QUESTION_WORDS] or terms
-    rarity = {
-        t: 1 + math.log((index.corpus_size + 1) / (index.doc_count[t] + 1))
-        for t in terms
-    }
-    found = [sum(rarity[t] for t in terms if t in passage) for passage in passages]
-    return round(max(found) / sum(rarity.values()), 4) if terms and found else 0.0
+    words = list(dict.fromkeys(BM25.stems(question)))
+    words = [w for w in words if w not in _QUESTION_WORDS] or words
+    terms = [_pairs(word) for word in words]
+    rarity = [
+        1
+        + math.log((index.corpus_size + 1) / (min(index.doc_count[t] for t in ts) + 1))
+        for ts in terms
+    ]
+    # A Korean word is there if most of its pairs are: it may be written apart
+    found = [
+        sum(
+            r
+            for r, ts in zip(rarity, terms)
+            if sum(map(p.__contains__, ts)) * 2 > len(ts)
+        )
+        for p in passages
+    ]
+    return round(max(found) / sum(rarity), 4) if words and found else 0.0
 
 
 def missing_words(
@@ -77,14 +87,16 @@ def missing_words(
     missing: Dict[str, str] = {}
     unspaced = ""
     for word in re.findall(r"\w+", question):
-        terms = [t for t in BM25.count_terms(word) if t not in _QUESTION_WORDS]
-        if not terms or any(t in found or t not in searched for t in terms):
+        stems = [s for s in BM25.stems(word) if s not in _QUESTION_WORDS]
+        if not stems or any(t not in searched for s in stems for t in _pairs(s)):
             continue
-        if terms[0] >= "\uac00":  # Korean words are written together or apart
+        if stems[0] >= "\uac00":  # Korean words are written together or apart
             unspaced = unspaced or "".join(text.split())
-            if terms[0] in unspaced:
+            if stems[0] in unspaced:
                 continue
-        missing.setdefault(terms[0], word)
+        elif any(s in found for s in stems):
+            continue
+        missing.setdefault(stems[0], word)
     return list(missing.values())
 
 

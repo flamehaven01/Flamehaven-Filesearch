@@ -83,7 +83,7 @@ class TestRefiner:
 class TestKoreanWords:
     def test_particle_does_not_hide_a_word(self):
         assert BM25._tokenize(RECEIPT + TOPIC) == BM25._tokenize(RECEIPT)
-        assert BM25._tokenize(RECEIPT + FROM) == [RECEIPT]
+        assert BM25._tokenize(RECEIPT + FROM) == [RECEIPT[:2], RECEIPT[1:]]
 
     def test_particle_after_a_latin_name(self):
         assert BM25._tokenize("API" + TOPIC) == ["api"]
@@ -91,6 +91,50 @@ class TestKoreanWords:
     def test_short_word_is_left_alone(self):
         apple = chr(0xC0AC) + chr(0xACFC)  # ends like a particle
         assert BM25._tokenize(apple) == [apple]
+
+    @pytest.mark.parametrize("mode", ["keyword", "hybrid"])
+    @pytest.mark.parametrize(
+        "question, text",
+        [
+            # refund period, written together and apart
+            (
+                "\ud658\ubd88\uae30\uac04",
+                "\ud658\ubd88 \uae30\uac04\uc740 7\uc77c\uc785\ub2c8\ub2e4",
+            ),
+            (
+                "\ud658\ubd88 \uae30\uac04\uc774 \uc5b8\uc81c\uae4c\uc9c0\uc778\uac00\uc694",
+                "\ud658\ubd88\uae30\uac04: 7\uc77c",
+            ),
+            # part of a long name, which has a syllable that also makes verbs
+            (
+                "\ud574\uc591\ub300\ud559\uad50",
+                "\ud55c\uad6d\ud574\uc591\ub300\ud559\uad50\uc5d0\uc11c \ubc30\uc6e0\ub2e4",
+            ),
+            (
+                "\ud574\uc6b4\ub300 \ud638\ud154",
+                "\ubd80\uc0b0\ud574\uc6b4\ub300\ud638\ud154 \uc548\ub0b4",
+            ),
+        ],
+    )
+    def test_words_written_together_or_apart(self, fs, tmp_path, mode, question, text):
+        _add(fs, tmp_path, "a.txt", text)
+        _add(
+            fs,
+            tmp_path,
+            "b.txt",
+            "\uc810\uc2ec \uba54\ub274\ub294 \ub9e4\uc8fc \uc6d4\uc694\uc77c\uc5d0 \ubc14\ub01d\ub2c8\ub2e4",
+        )
+        result = fs.search(question, search_mode=mode)
+        assert result["sources"][0]["title"] == "a.txt"
+        assert result["missing_words"] == []
+        assert not result.get("low_confidence")
+
+    def test_long_verb_counts_less_than_its_pairs(self):
+        # "to send a parcel": the verb is three pairs of syllables, the noun one
+        weights = BM25()._weights("\ud0dd\ubc30 \ubcf4\ub0b4\ub824\uba74")
+        assert len(weights) == 4
+        assert weights["\ud0dd\ubc30"] == 1
+        assert sum(weights.values()) == pytest.approx(1 + 3**0.5)
 
     def test_search_finds_the_other_form(self, fs, tmp_path):
         _add(fs, tmp_path, "a.txt", f"{RECEIPT}{TOPIC} {SUBMIT}")

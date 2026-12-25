@@ -33,6 +33,16 @@ How often the right document comes first, among 178 short English and Korean doc
 
 Expect results like those of the first group. In 91% of its questions the right document is among the first three with `hybrid`, in 91% with `keyword`.
 
+**Korean spacing** (after v1.8.0). Nouns can be written together or apart in Korean. 41 questions of the sets above, spaced differently, found the right document first in 29% of cases with v1.8.0 and in 95% now, with `keyword` and `hybrid` alike. The Korean questions as they were: 85% before and 100% now in the first group (13 questions). A check on 450 real questions about 964 paragraphs of the Korean Wikipedia, which are not part of this repository and were not used for the change, gave for `keyword`:
+
+| Question | v1.8.0 | Now |
+|---|---|---|
+| As asked (450) | 92% | 93% |
+| Nouns written together (263) | 75% | 93% |
+| Nouns written apart (107) | 88% | 97% |
+
+`semantic` search still depends on the spacing: 10% of the 41 questions.
+
 What does not work well:
 
 - **Other words for the same thing.** About half of such questions are answered. The built-in vectors compare spelling, not meaning; Ollama embeddings are the alternative.
@@ -51,6 +61,8 @@ What does not work well:
 In v1.6.5 the mark was on most results, right or wrong. Now it can be used to say "probably not in these documents", but not to be sure of an answer: "Who is the landlord of the flat in Mill Street?" finds the lease with every word of the question, and no name in it. `keyword` and `semantic` search now have the mark too: it is on 9% and 0% of the right answers and on 100% and 100% of the questions about something else.
 
 `missing_words` (after v1.8.0) names the words of the question that stand nowhere in the first document. In `hybrid` search it names at least one for 100% of the questions about something else, for 93% (13 of 14) of those whose answer is not there, and for 49% of the right answers, because documents often use other words than the question. So it tells a reader what to check; it does not say that an answer is wrong.
+
+In Korean, `low_confidence` is now on fewer right answers (3% instead of 33% when nouns are written together), but also on fewer questions about something else: 75 instead of 84 of 95 in the store with the Wikipedia paragraphs, because words are also found inside longer ones.
 
 ## Speed
 

@@ -16,8 +16,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the documents but whose answer is not; this names the gap in 13 of 14. It is also on
   the search page of the dashboard.
 
+### Changed
+
+- **Korean search no longer depends on spacing.** Nouns that the question writes together
+  and the document apart, or the other way round, are found in `keyword` and `hybrid`
+  search: 95% instead of 29% of such questions get the right document first. A part of a
+  long name finds the whole name. No dictionary and no new dependency; stored files stay
+  valid. The index of a Korean store takes about half as much memory again
+  ([Benchmarks.md](docs/wiki/Benchmarks.md#accuracy)).
+- The tests on macOS run every night instead of with every change, because GitHub often
+  has no free macOS computer.
+
 ### Fixed
 
+- Long Korean names with a syllable that also makes verbs ("do", "become") were cut off
+  in the index, so that the rest of the name was not found.
 - Korean words such as "tell me" lowered `search_confidence`; the English ones did not.
 
 ---
