@@ -22,8 +22,10 @@ COPY flamehaven_filesearch/ ./flamehaven_filesearch/
 COPY frontend/ ./frontend/
 COPY pyproject.toml README.md ./
 
-# Install package with the document parsers and every LLM_PROVIDER
-RUN pip install --no-cache-dir -e ".[api,parsers,google,openai,anthropic,ollama]"
+# Install package with the document parsers and every LLM_PROVIDER. The server does
+# not need pip, which brings old copies of libraries with known holes.
+RUN pip install --no-cache-dir -e ".[api,parsers,google,openai,anthropic,ollama]" \
+    && pip uninstall -y pip
 
 # Documents, API keys and usage data: mount a volume here to keep them
 ENV PERSIST_PATH=/app/data/index
