@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Fixes go into the newest version only. Versions before 1.7.0 have known holes that are closed in 1.7.0, see [CHANGELOG.md](CHANGELOG.md): upgrade.
+Fixes go into the newest version only. Versions before 1.7.0 have known holes, see [CHANGELOG.md](CHANGELOG.md): upgrade.
 
 ## Reporting a vulnerability
 

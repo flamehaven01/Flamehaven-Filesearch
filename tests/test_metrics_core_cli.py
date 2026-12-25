@@ -135,17 +135,6 @@ def test_cli_help_output(monkeypatch, capsys):
     assert "Usage: flamehaven-api" in output
 
 
-def test_cli_requires_api_key(monkeypatch, capsys):
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-    monkeypatch.setattr(sys, "argv", ["flamehaven-api"])
-    with pytest.raises(SystemExit) as excinfo:
-        api_main()
-    assert excinfo.value.code == 1
-    output = capsys.readouterr().out
-    assert "Error: GEMINI_API_KEY or GOOGLE_API_KEY must be set" in output
-
-
 def test_cli_invokes_uvicorn(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "dummy-key")
     monkeypatch.setattr(sys, "argv", ["flamehaven-api"])

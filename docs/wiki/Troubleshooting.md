@@ -53,7 +53,7 @@ PY
 **Checklist:**
 
 - [ ] `pip check` passes.
-- [ ] `GEMINI_API_KEY` exported.
+- [ ] For written answers: `GEMINI_API_KEY`, or `LLM_PROVIDER` and its key, exported.
 - [ ] `./data` and the folder in `PERSIST_PATH` writable.
 - [ ] `uvicorn` reachable (`which uvicorn`).
 
@@ -145,7 +145,7 @@ host (e.g., `docker logs`).
 When filing issues, attach:
 
 ```
-Environment: macOS 14.6, Python 3.11.9, flamehaven-filesearch 1.7.0
+Environment: macOS 14.6, Python 3.11.9, flamehaven-filesearch 1.8.0
 Command: curl ...
 Expected: ...
 Actual: ...

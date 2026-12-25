@@ -43,8 +43,16 @@ except ImportError:  # pragma: no cover
     sys.exit(1)
 
 _DEFAULT_EXTS = {
-    ".md", ".txt", ".pdf", ".docx", ".doc", ".rtf",
-    ".xlsx", ".xls", ".pptx", ".ppt",
+    ".md",
+    ".txt",
+    ".pdf",
+    ".docx",
+    ".doc",
+    ".rtf",
+    ".xlsx",
+    ".xls",
+    ".pptx",
+    ".ppt",
 }
 
 
@@ -123,8 +131,10 @@ def _flush(base_url, api_key, store, root: Path, changed: Set[Path]) -> Set[Path
     failed: Set[Path] = set()
     for path in sorted(changed):
         if not path.exists():
-            print(f"[watch] 🗑️  {path.name} deleted — index entry persists "
-                  f"until store rebuild (see module docstring)")
+            print(
+                f"[watch] 🗑️  {path.name} deleted — index entry persists "
+                f"until store rebuild (see module docstring)"
+            )
             _UPLOADED.pop(path, None)
             continue
         try:
@@ -210,19 +220,29 @@ def run_watchdog(root, exts, base_url, api_key, store, debounce) -> None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Auto re-ingest watcher for Flamehaven-Filesearch")
+    ap = argparse.ArgumentParser(
+        description="Auto re-ingest watcher for Flamehaven-Filesearch"
+    )
     ap.add_argument("--dir", default=os.getenv("FAS_WATCH_DIR"))
     ap.add_argument("--store", default=os.getenv("FAS_STORE", "default"))
-    ap.add_argument("--base-url", default=os.getenv("FAS_BASE_URL", "http://127.0.0.1:8000"))
+    ap.add_argument(
+        "--base-url", default=os.getenv("FAS_BASE_URL", "http://127.0.0.1:8000")
+    )
     ap.add_argument("--api-key", default=os.getenv("FAS_API_KEY"))
     ap.add_argument("--exts", default=os.getenv("FAS_WATCH_EXTS", ""))
-    ap.add_argument("--debounce", type=float, default=float(os.getenv("FAS_WATCH_DEBOUNCE", "3.0")))
-    ap.add_argument("--poll", type=float, default=float(os.getenv("FAS_WATCH_POLL", "5.0")))
+    ap.add_argument(
+        "--debounce", type=float, default=float(os.getenv("FAS_WATCH_DEBOUNCE", "3.0"))
+    )
+    ap.add_argument(
+        "--poll", type=float, default=float(os.getenv("FAS_WATCH_POLL", "5.0"))
+    )
     args = ap.parse_args()
 
     if not args.dir or not args.api_key:
-        print("[watch] --dir and --api-key (or FAS_WATCH_DIR / FAS_API_KEY) required",
-              file=sys.stderr)
+        print(
+            "[watch] --dir and --api-key (or FAS_WATCH_DIR / FAS_API_KEY) required",
+            file=sys.stderr,
+        )
         sys.exit(2)
 
     root = Path(args.dir).expanduser().resolve()
@@ -230,21 +250,31 @@ def main() -> None:
         print(f"[watch] not a directory: {root}", file=sys.stderr)
         sys.exit(2)
 
-    exts = (
-        {e if e.startswith(".") else f".{e}" for e in
-         (x.strip().lower() for x in args.exts.split(",")) if e}
-        or _DEFAULT_EXTS
-    )
+    exts = {
+        e if e.startswith(".") else f".{e}"
+        for e in (x.strip().lower() for x in args.exts.split(","))
+        if e
+    } or _DEFAULT_EXTS
 
-    print(f"[watch] dir={root} store={args.store} url={args.base_url} "
-          f"exts={sorted(exts)} debounce={args.debounce}s")
+    print(
+        f"[watch] dir={root} store={args.store} url={args.base_url} "
+        f"exts={sorted(exts)} debounce={args.debounce}s"
+    )
 
     try:
         import watchdog  # noqa: F401
+
         run_watchdog(root, exts, args.base_url, args.api_key, args.store, args.debounce)
     except ImportError:
-        run_polling(root, exts, args.base_url, args.api_key, args.store,
-                    args.poll, args.debounce)
+        run_polling(
+            root,
+            exts,
+            args.base_url,
+            args.api_key,
+            args.store,
+            args.poll,
+            args.debounce,
+        )
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-.PHONY: help install install-dev test lint format clean build publish docker-build docker-run
+.PHONY: help install install-dev test lint format clean build publish-test docker-build docker-run
 
 help:
 	@echo "FLAMEHAVEN FileSearch - Makefile Commands"
@@ -15,7 +15,6 @@ help:
 	@echo "clean            - Clean build artifacts"
 	@echo "build            - Build package"
 	@echo "publish-test     - Publish to TestPyPI"
-	@echo "publish          - Publish to PyPI"
 	@echo "docker-build     - Build Docker image"
 	@echo "docker-run       - Run Docker container"
 	@echo "server           - Start API server"
@@ -42,13 +41,11 @@ test-integration:
 	pytest -v -m integration
 
 lint:
-	flake8 flamehaven_filesearch/ tests/ examples/
-	black --check flamehaven_filesearch/ tests/ examples/
-	isort --check-only flamehaven_filesearch/ tests/ examples/
+	black --check flamehaven_filesearch/ tests/ examples/ benchmarks/ tools/
+	ruff check flamehaven_filesearch/ tests/ examples/ benchmarks/ tools/
 
 format:
-	black flamehaven_filesearch/ tests/ examples/
-	isort flamehaven_filesearch/ tests/ examples/
+	black flamehaven_filesearch/ tests/ examples/ benchmarks/ tools/
 
 clean:
 	rm -rf build/
@@ -66,9 +63,6 @@ build: clean
 
 publish-test: build
 	python -m twine upload --repository testpypi dist/*
-
-publish: build
-	python -m twine upload dist/*
 
 docker-build:
 	docker build -t flamehaven-filesearch:latest .

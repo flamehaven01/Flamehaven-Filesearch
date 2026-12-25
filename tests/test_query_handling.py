@@ -218,3 +218,20 @@ class TestRoutes:
         resp = client.post("/api/search", json={"query": "bootstrap document"})
         assert resp.status_code == 200
         assert resp.json()["sources"] == []
+
+
+@pytest.mark.parametrize("mode", ["semantic", "hybrid", "keyword"])
+def test_a_short_document_is_not_found_twice(fs, tmp_path, mode):
+    """Its only passage is the whole text: one source and one quote."""
+    texts = {
+        "bridge": "The Lindholm bridge was opened in 1907. It has two towers and "
+        "is 412 metres long.",
+        "ferry": "The Lindholm ferry stopped in 1908, a year after the bridge was "
+        "opened.",
+    }
+    for name, text in texts.items():
+        (tmp_path / f"{name}.txt").write_text(text, encoding="utf-8")
+        fs.upload_file(str(tmp_path / f"{name}.txt"), "s1")
+    got = fs.search("When was the Lindholm bridge opened?", "s1", search_mode=mode)
+    assert len(got["sources"]) == 2
+    assert got["answer"].count("two towers") == 1

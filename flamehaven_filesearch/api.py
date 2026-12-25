@@ -1519,37 +1519,20 @@ def main():
         print("  PERSIST_PATH=...    - Folder that keeps the documents (unset: lost)")
         print("  RELOAD=true         - Enable auto-reload (development)")
         print("  LLM_PROVIDER=gemini - gemini, openai, anthropic, ollama, ...")
-        print("  GEMINI_API_KEY=...  - Google Gemini API key (required for gemini)")
+        print(
+            "  GEMINI_API_KEY=...  - Google Gemini API key (unset: no language model)"
+        )
         print("\nExample:")
-        print("  export GEMINI_API_KEY='your-key'")
+        print("  export PERSIST_PATH=./data/index")
         print("  flamehaven-api")
         print("\nDocs: http://localhost:8000/docs")
         print("Prometheus: http://localhost:8000/prometheus (disabled by default)")
-        print("\nNew in v1.4.0:")
-        print("  [*] Security:")
-        print("      - Path traversal vulnerability fixed")
-        print("      - Rate limiting (slowapi): 10/min uploads, 100/min searches")
-        print("      - Request ID tracing with X-Request-ID header")
-        print("      - OWASP security headers (HSTS, CSP, X-Frame-Options)")
-        print("      - Input validation (filename, size, MIME type)")
-        print("  [*] Performance:")
-        print("      - LRU caching with TTL (1000 items, 1-hour TTL)")
-        print(
-            "      - Structured JSON logging "
-            "(set ENVIRONMENT=development for readable logs)"
-        )
-        print("  [*] Monitoring:")
-        print("      - Prometheus metrics at /prometheus (disabled by default)")
-        print("      - System metrics (CPU, memory, disk)")
-        print("      - Cache hit/miss tracking")
         return
 
-    # Validate API key
     config = Config.from_env()
     if config.llm_provider == "gemini" and not config.api_key:
-        print("Error: GEMINI_API_KEY or GOOGLE_API_KEY must be set")
-        print("Example: export GEMINI_API_KEY='your-api-key'")
-        sys.exit(1)
+        print("No language model: answers are the best passages of the documents.")
+        print("For written answers set GEMINI_API_KEY, or LLM_PROVIDER and its key.")
 
     if workers > 1:
         # Each process would hold its own index and overwrite the others' files

@@ -1,115 +1,136 @@
 name: CI/CD Pipeline
 
-permissions:
-  contents: read
-  id-token: write
-
 on:
   push:
-    branches: [ main, develop, claude/* ]
+    branches: [ main ]
   pull_request:
-    branches: [ main, develop ]
-  release:
-    types: [ published ]
+  workflow_call:  # publish.yml runs all of this before a release goes to PyPI
+
+permissions:
+  contents: read
 
 jobs:
   lint:
     name: Lint Code
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.11'
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install "black==25.1.0" ruff
-
-      - name: Run black
-        run: black --check flamehaven_filesearch/ tests/ examples/ benchmarks/
-
-      - name: Run ruff
-        run: ruff check flamehaven_filesearch/ tests/ examples/ benchmarks/
+          python-version: '3.12'
+      - run: pip install "black==25.1.0" ruff
+      - run: black --check flamehaven_filesearch/ tests/ examples/ benchmarks/ tools/
+      - run: ruff check flamehaven_filesearch/ tests/ examples/ benchmarks/ tools/
 
   test:
-    name: Test Python ${{ matrix.python-version }}
-    runs-on: ubuntu-24.04  # newer images have no Python 3.8
+    name: Test Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.8', '3.9', '3.10', '3.11', '3.12']
-
+        os: [ ubuntu-24.04 ]  # newer images have no Python 3.8
+        python: [ '3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14' ]
+        extras: [ 'dev,api' ]  # what a small installation has
+        include:
+          # with the parsers and model providers; file names work differently here
+          - { os: ubuntu-latest, python: '3.12', extras: 'dev,api,parsers,vision,google,openai,anthropic,ollama' }
+          - { os: windows-latest, python: '3.12', extras: 'dev,api,parsers,vision,google,openai,anthropic,ollama' }
+          - { os: macos-latest, python: '3.12', extras: 'dev,api,parsers' }
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[${{ matrix.extras }}]"
+      - run: pytest tests/ -q -rs --cov-report=term
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev,api]"
-
-      - name: Run tests
-        run: |
-          pytest tests/ -v --cov=flamehaven_filesearch --cov-report=xml --cov-report=term
-
-      - name: Upload coverage
-        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238  # v4
-        with:
-          file: ./coverage.xml
-          flags: unittests
-          name: codecov-umbrella
-
-  build:
-    name: Build Package
+  services:
+    name: PostgreSQL and Redis
     runs-on: ubuntu-latest
-    needs: [lint, test]
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: only-for-this-test
+        ports: [ '5432:5432' ]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+      redis:
+        image: redis:7
+        ports: [ '6379:6379' ]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: '3.11'
-
-      - name: Install build dependencies
+          python-version: '3.12'
+      - run: pip install -e ".[dev,api,postgres,redis]"
+      - name: Run the tests that are skipped without a server
+        env:
+          POSTGRES_DSN: postgresql://postgres:only-for-this-test@localhost:5432/postgres
         run: |
-          python -m pip install --upgrade pip
-          pip install build twine
+          pytest --no-cov -q -rs tests/test_postgres_backend.py tests/test_vector_backend.py \
+            tests/test_v1_2_0_features.py::TestRedisCacheBackend | tee result.txt
+          if grep -q SKIPPED result.txt; then echo "::error::a test was skipped"; exit 1; fi
 
-      - name: Build package
-        run: python -m build
-
-      - name: Check package
-        run: twine check dist/*
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+  behavior:
+    name: Attacks and a real server
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          name: dist-packages
+          python-version: '3.12'
+      - run: pip install -e ".[dev,api,parsers]"
+      - name: Every attack must be stopped
+        run: python benchmarks/run.py attacks
+      - name: Upload, search, restart, delete over HTTP
+        run: python benchmarks/run.py dogfood
+
+  package:
+    name: Build and use the package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: '3.12'
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      - name: Install, start, upload, restart, search
+        run: python tools/check_package.py wheel dist/*.whl
+      - name: Upgrade from the newest version on PyPI
+        run: python tools/check_package.py upgrade dist/*.whl
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist
           path: dist/
 
   docker:
-    name: Build Docker Image
+    name: Build and use the Docker image
     runs-on: ubuntu-latest
-    needs: [lint, test]
+    timeout-minutes: 20
+    env:
+      ADMIN_KEY: only-for-this-test
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3
-
-      - name: Build Docker image
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: docker build -t flamehaven-filesearch .
+      - name: Upload, replace the container, search
         run: |
-          docker build -t flamehaven-filesearch:latest -f Dockerfile .
-
-      - name: Test Docker image
-        run: |
-          docker run --rm flamehaven-filesearch:latest python -c "from flamehaven_filesearch import FlamehavenFileSearch; print('OK')"
+          start() {
+            docker run -d --name server -p 8000:8000 -v "$PWD/data:/app/data" \
+              -e FLAMEHAVEN_ADMIN_KEY="$ADMIN_KEY" flamehaven-filesearch
+          }
+          start
+          python3 tools/check_package.py fill http://localhost:8000
+          docker rm -f server
+          start
+          python3 tools/check_package.py find http://localhost:8000
+      - name: Show the log
+        if: failure()
+        run: docker logs server

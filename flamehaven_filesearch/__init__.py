@@ -5,7 +5,7 @@ FLAMEHAVEN FileSearch
 Self-hosted document search with optional answers by a language model
 """
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 __author__ = "FLAMEHAVEN"
 __license__ = "MIT"
 

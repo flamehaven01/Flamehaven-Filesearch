@@ -1,7 +1,7 @@
 # Architecture Overview
 
 Flamehaven FileSearch balances a compact local-first retrieval stack with explicit API, provider, and storage boundaries. This
-document describes the moving parts as of **v1.7.0**. What came with which version stands in [CHANGELOG.md](../../CHANGELOG.md).
+document describes the moving parts as of **v1.8.0**. What came with which version stands in [CHANGELOG.md](../../CHANGELOG.md).
 
 ---
 

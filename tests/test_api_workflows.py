@@ -250,6 +250,11 @@ class TestStart:
         monkeypatch.setenv("LLM_PROVIDER", "ollama")
         assert len(run()) == 1
 
+    def test_without_a_key_it_starts_and_says_so(self, run, monkeypatch, capsys):
+        monkeypatch.delenv("LLM_PROVIDER", raising=False)
+        assert len(run()) == 1
+        assert "GEMINI_API_KEY" in capsys.readouterr().out
+
     def test_one_worker_for_the_in_memory_index(self, run, monkeypatch, capsys):
         monkeypatch.setenv("GEMINI_API_KEY", "x")
         monkeypatch.setenv("WORKERS", "4")

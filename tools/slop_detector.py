@@ -12,12 +12,9 @@ Features:
 - Exclusion patterns for venv/build directories
 
 Usage:
-    python tools/slop_detector.py --input-report .audit/doc_drift_report.json \
-                                   --output-report .audit/doc_drift_report.json
+    python tools/slop_detector.py [FOLDER]     exit code 1 if there are errors
 """
 
-import argparse
-import json
 import re
 import sys
 from pathlib import Path
@@ -107,6 +104,7 @@ def is_in_code_block(content: str, match_pos: int) -> bool:
 # scan_for_slop sub-routines
 # ---------------------------------------------------------------------------
 
+
 def _collect_target_files(project_root: Path) -> List[Tuple[Path, bool]]:
     """Return (path, is_docs) pairs for all scannable files, exclusions applied."""
     md_files = [f for f in project_root.glob("**/*.md") if not should_exclude(f)]
@@ -170,8 +168,15 @@ def _scan_file_for_term(
     findings = []
     for match in pattern.finditer(content):
         finding = _match_to_finding(
-            match, content, is_docs, term, suggestion,
-            ignore_contexts, severity, file_path, project_root,
+            match,
+            content,
+            is_docs,
+            term,
+            suggestion,
+            ignore_contexts,
+            severity,
+            file_path,
+            project_root,
         )
         if finding is not None:
             findings.append(finding)
@@ -190,8 +195,14 @@ def _scan_single_file(file_path: Path, project_root: Path, is_docs: bool) -> Lis
     for term, (suggestion, ignore_contexts, severity) in HYPE_TERMS.items():
         findings.extend(
             _scan_file_for_term(
-                content, file_path, project_root, is_docs,
-                term, suggestion, ignore_contexts, severity,
+                content,
+                file_path,
+                project_root,
+                is_docs,
+                term,
+                suggestion,
+                ignore_contexts,
+                severity,
             )
         )
     return findings
@@ -208,73 +219,12 @@ def scan_for_slop(project_root: Path) -> List[Dict]:
     return findings
 
 
-# ---------------------------------------------------------------------------
-# Report update
-# ---------------------------------------------------------------------------
-
-def update_report_with_slop(report_path: Path, slop_findings: List[Dict]) -> None:
-    """Update existing drift report with slop findings using atomic write."""
-    try:
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-
-        errors   = [s for s in slop_findings if s["severity"] == "error"]
-        warnings = [s for s in slop_findings if s["severity"] == "warning"]
-        infos    = [s for s in slop_findings if s["severity"] == "info"]
-
-        report["metrics"]["slop_findings"] = slop_findings
-        report["metrics"]["slop_errors"]   = len(errors)
-        report["metrics"]["slop_warnings"] = len(warnings)
-        report["metrics"]["slop_infos"]    = len(infos)
-
-        temp_path = report_path.with_suffix(".json.tmp")
-        temp_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
-        temp_path.replace(report_path)
-
-        print(f"Slop detection complete:")
-        print(f"  Total: {len(slop_findings)}")
-        print(f"  Errors: {len(errors)}")
-        print(f"  Warnings: {len(warnings)}")
-        print(f"  Info: {len(infos)}")
-
-    except json.JSONDecodeError as e:
-        print(f"::error::Invalid JSON in report file: {e}", file=sys.stderr)
-        sys.exit(1)
-    except Exception as e:
-        print(f"::error::Failed to update report: {e}", file=sys.stderr)
-        sys.exit(1)
-
-
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
-
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Detect hype/slop terms in documentation with context awareness"
-    )
-    parser.add_argument(
-        "--project-root", type=Path, default=Path("."),
-        help="Project root directory (default: current directory)",
-    )
-    parser.add_argument(
-        "--input-report", type=Path, required=True,
-        help="Input drift report JSON file (e.g., .audit/doc_drift_report.json)",
-    )
-    parser.add_argument(
-        "--output-report", type=Path, required=True,
-        help="Output report JSON file (can be same as input for in-place update)",
-    )
-
-    args = parser.parse_args()
-
-    if not args.input_report.exists():
-        print(f"::error::Input report not found: {args.input_report}", file=sys.stderr)
-        return 1
-
-    print(f"Scanning {args.project_root} for slop terms...")
-    slop_findings = scan_for_slop(args.project_root)
-    update_report_with_slop(args.output_report, slop_findings)
-    return 0
+    findings = scan_for_slop(Path(sys.argv[1] if len(sys.argv) > 1 else "."))
+    for f in findings:
+        print(f"{f['severity']}: {f['file']}:{f['line']}: {f['term']!r}")
+        print(f"    better: {f['suggestion']!r}")
+    return int(any(f["severity"] == "error" for f in findings))
 
 
 if __name__ == "__main__":

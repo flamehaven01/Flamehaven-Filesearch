@@ -6,17 +6,12 @@ FROM python:3.11-slim
 
 # Metadata
 LABEL maintainer="Flamehaven Team"
-LABEL version="1.7.0"
+LABEL version="1.8.0"
 LABEL description="Flamehaven FileSearch with Semantic Search (DSP v2.0)"
 LABEL phase="Phase 2 - Semantic Resonance"
 
 # Set working directory
 WORKDIR /app
-
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first for better caching
 COPY requirements.txt .

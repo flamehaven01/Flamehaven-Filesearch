@@ -12,7 +12,7 @@ runtime via `/health` (`llm_provider`, `llm_model`) and `/api/metrics` (`config`
 
 | `LLM_PROVIDER` | Required env vars | Notes |
 |---|---|---|
-| `gemini` *(default)* | `GEMINI_API_KEY` | Google Gemini file-search API |
+| `gemini` *(default)* | `GEMINI_API_KEY` | Google Gemini file-search API. Without the key there is no language model: answers are the best passages |
 | `ollama` | `LOCAL_MODEL`, `OLLAMA_BASE_URL` | Local inference via Ollama — zero API cost. Supports Gemma, Qwen, Llama, Mistral, Phi … |
 | `openai` | `OPENAI_API_KEY` | OpenAI GPT models |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Claude models |

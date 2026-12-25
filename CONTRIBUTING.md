@@ -71,8 +71,8 @@ Perfect for newcomers - look for issues labeled:
 4. **Implement & Test**
    ```bash
    pytest tests/ -v
-   black flamehaven_filesearch/ tests/ examples/
-   ruff check flamehaven_filesearch/ tests/ examples/
+   black flamehaven_filesearch/ tests/ examples/ benchmarks/ tools/
+   ruff check flamehaven_filesearch/ tests/ examples/ benchmarks/ tools/
    ```
 
 5. **Commit Changes**

@@ -491,13 +491,15 @@ class LocalSearchMixin:
         *,
         max_per_cluster: int = 2,
     ) -> List[Dict[str, Any]]:
-        counts: Dict[str, int] = {}
+        kept: Dict[str, List[str]] = {}
         out: List[Dict[str, Any]] = []
         for doc in docs:
-            cluster = self._document_cluster_key(doc)
-            if counts.get(cluster, 0) >= max_per_cluster:
+            texts = kept.setdefault(self._document_cluster_key(doc), [])
+            # The only passage of a short document is the document again
+            text = self._doc_content(doc)
+            if len(texts) >= max_per_cluster or text in texts:
                 continue
-            counts[cluster] = counts.get(cluster, 0) + 1
+            texts.append(text)
             out.append(doc)
         return out
 

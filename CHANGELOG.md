@@ -7,9 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.8.0] - 2026-12-25
 
-Found by using v1.7.0 with 216 real documents (papers, notes, long chat logs).
+What was found by using v1.7.0 with 216 real documents (papers, notes, long chat logs).
+v1.7.0 is not on PyPI: when you come from 1.6.4, read its upgrade notes too.
 
 ### Upgrade notes
 
@@ -20,6 +21,8 @@ Found by using v1.7.0 with 216 real documents (papers, notes, long chat logs).
 
 ### Changed
 
+- `flamehaven-api` starts without `GEMINI_API_KEY`. There is no language model then:
+  answers are the best passages of the documents.
 - **An upload saves only its own document.** Before, the whole store was written again
   after each upload, so uploads got slower with every document.
 - **The answer without a language model shows the passage that answers.** It was cut
@@ -38,12 +41,25 @@ Found by using v1.7.0 with 216 real documents (papers, notes, long chat logs).
 
 ### Fixed
 
+- `semantic` and `hybrid` search named a short document twice and repeated its text in the
+  answer.
 - Stores whose names differ only in case ("Team" and "team") overwrote each other's
   documents on Windows and macOS.
 - PDFs from Google Docs: words without a real space between them were stored as one long
   word and not found.
 - PDFs: words cut at the end of a line and words with signs such as the one for "fi" were
   not found. Upload the PDFs again to correct documents that are already stored.
+
+### Checks on GitHub
+
+- A release is only uploaded to PyPI after all checks passed for it, and it is the package
+  that was checked. The package and the Docker image are installed, started and used;
+  an upgrade from the newest version on PyPI must keep the documents.
+- The 28 attacks, PostgreSQL, Redis, the document parsers, Windows, macOS and Python 3.13
+  and 3.14 are now tested too.
+- The search for known holes in dependencies had never looked at any; it does now, as does
+  the search for secrets in the whole history. Holes in the Docker image that an update
+  would close are errors.
 
 ---
 

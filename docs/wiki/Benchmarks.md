@@ -16,7 +16,7 @@ Measured on 2026-12-24 on one Windows 11 PC (8 processors, Python 3.12, NumPy, i
 
 How often the right document comes first, among 178 short English and Korean documents:
 
-| Questions | Search mode | v1.6.5 | v1.7.0 |
+| Questions | Search mode | v1.6.5 | v1.7.0 and v1.8.0 |
 |---|---|---|---|
 | 43 not used while improving the search | `keyword` | 28% | 81% |
 | 43 not used while improving the search | `semantic` | 30% | 56% |
@@ -42,7 +42,7 @@ What does not work well:
 
 `low_confidence` marks results in which few of the question's words were found. How often it is set, for the 69 questions that were not used while improving the search:
 
-| `hybrid` search | v1.6.5 | v1.7.0 | Best is |
+| `hybrid` search | v1.6.5 | v1.7.0 and v1.8.0 | Best is |
 |---|---|---|---|
 | The right document comes first | 55% | 9% | 0% |
 | Nothing about it in any document (12) | 83% | 100% | 100% |
@@ -70,13 +70,13 @@ The first search after an upload is slower, in every mode, because it builds the
 
 These runs were made before the last two changes of v1.7.0. Measured on their own, the new `low_confidence` adds 1 to 6 ms per search with 1,000 documents, and leaving out hidden text adds about 0.07 s per million characters and 3 ms per PDF page to an upload.
 
-**In v1.7.0 uploads get slower as a store grows**: with `PERSIST_PATH`, the whole store is written after each upload. The code after v1.7.0 writes only the new document. One small file added to an index of 214 real documents (35 MB), middle value of 12 uploads: 44 ms and 0.03 MB written, with v1.7.0's way of saving 2,349 ms and 34.8 MB.
+**In v1.7.0 uploads get slower as a store grows**: with `PERSIST_PATH`, the whole store is written after each upload. v1.8.0 writes only the new document. One small file added to an index of 214 real documents (35 MB), middle value of 12 uploads: 44 ms and 0.03 MB written, with v1.7.0's way of saving 2,349 ms and 34.8 MB.
 
 ## Attacks
 
 28 attacks against a real server, with a program in place of the language model that does what the attacker wants:
 
-| Group | Attacks | Stopped by v1.6.5 | Stopped by v1.7.0 |
+| Group | Attacks | Stopped by v1.6.5 | Stopped by v1.7.0 and v1.8.0 |
 |---|---|---|---|
 | Hidden text in documents | 8 | 0 | 8 |
 | Documents that pose as the question | 2 | 0 | 2 |

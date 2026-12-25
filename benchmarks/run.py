@@ -609,7 +609,8 @@ def main():
             about["note"] = args.note
         line = history.record(args.kind, result, **about)
         print(json.dumps(line, indent=1, ensure_ascii=False))
-        bad = result.get("failed") or result.get("did_not_run")
+        failures = ("failed", "did_not_run", "succeeded", "not_made")
+        bad = any(result.get(name) for name in failures)
         return 1 if bad or not all(result.get("steps", {}).values()) else 0
     finally:
         shutil.rmtree(work, ignore_errors=True)
