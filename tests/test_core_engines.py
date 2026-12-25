@@ -5,8 +5,9 @@ Core engine test without API - Fast verification
 # flake8: noqa
 
 import sys
+from pathlib import Path
 
-sys.path.insert(0, "D:\\Sanctum\\Flamehaven-Filesearch")
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 print("[>] Core Engine Tests (No API)\n")
 
@@ -53,7 +54,7 @@ print("TEST 4: GravitasPacker")
 from flamehaven_filesearch.engine.gravitas_pack import GravitasPacker
 
 packer = GravitasPacker()
-meta = {"file_path": "D:\\Sanctum\\test.py", "size_bytes": 1024}
+meta = {"file_path": "D:\\work\\test.py", "size_bytes": 1024}
 compressed = packer.compress_metadata(meta)
 decompressed = packer.decompress_metadata(compressed)
 print(f"  Original size: {len(str(meta))}")

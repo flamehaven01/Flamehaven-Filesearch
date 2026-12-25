@@ -19,7 +19,6 @@ class GravitasPacker:
 
     # Filesystem path glyphs
     PATH_GLYPHS = {
-        "D:\\Sanctum\\": "[S]",
         "D:\\": "[D]",
         "C:\\": "[C]",
         "/home/": "[H]",

@@ -1,6 +1,5 @@
 """
 KnowledgeAtom: chunk-level indexing for precise semantic recall.
-Mirrors Flamehaven RAG v2.1 KnowledgeAtom pattern (D:\\Sanctum\\Flamehaven\\RAG\\rag_core.py).
 
 Each file produces N chunk atoms (KnowledgeAtom) with fragment URIs:
   local://<store>/<enc_abs_path>#c0001

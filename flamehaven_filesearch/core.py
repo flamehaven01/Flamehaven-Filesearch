@@ -187,7 +187,7 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
         self._doc_positions: Dict[str, Dict[str, int]] = {}
         # Stores needing BM25 rebuild before next hybrid search
         self._bm25_dirty: Set[str] = set()
-        # Quality gate + meta-learner (LOGOS/LEDA integration)
+        # How sure a result is, and which kind of search a store needs
         self._quality_gate = SearchQualityGate()
         self._meta_learner = SearchMetaLearner()
         self._meta_alpha: Dict[str, float] = {}

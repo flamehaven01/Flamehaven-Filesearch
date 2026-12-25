@@ -235,3 +235,82 @@ def test_a_short_document_is_not_found_twice(fs, tmp_path, mode):
     got = fs.search("When was the Lindholm bridge opened?", "s1", search_mode=mode)
     assert len(got["sources"]) == 2
     assert got["answer"].count("two towers") == 1
+
+
+class TestMissingWords:
+    """`missing_words`: words of the question that the first document lacks."""
+
+    TEXT = (
+        "The Lindholm bridge was opened in 1907. It has two towers, is 412 metres "
+        "long, and was designed by Ada Berg."
+    )
+
+    @pytest.fixture
+    def bridge(self, fs, tmp_path):
+        _add(fs, tmp_path, "bridge.txt", self.TEXT)
+        return fs
+
+    @pytest.mark.parametrize("mode", ["keyword", "semantic", "hybrid"])
+    def test_names_what_the_document_does_not_say(self, bridge, mode):
+        got = bridge.search("What did the Lindholm bridge cost?", search_mode=mode)
+        assert got["missing_words"] == ["cost"]
+
+    @pytest.mark.parametrize(
+        "question, missing",
+        [
+            ("When was the Lindholm bridge opened?", []),
+            ("Who designs bridges?", []),  # other forms of the same words
+            (
+                "Which Architect won a PRIZE for the bridge?",
+                ["Architect", "won", "PRIZE"],
+            ),
+            ("bridge cost, cost of the bridge", ["cost"]),
+            ("bridge type:pdf", []),  # a filter, not a word
+            ("serach bridge", []),  # corrected, see `corrections`
+        ],
+    )
+    def test_words(self, bridge, question, missing):
+        got = bridge.search(question)
+        assert got["missing_words"] == missing
+
+    def test_looks_at_the_whole_document(self, fs, tmp_path):
+        filler = "Nothing of interest happens in this part of the report. " * 60
+        text = f"{self.TEXT}\n\n{filler}\n\nThe toll is nine crowns."
+        _add(fs, tmp_path, "bridge.txt", text)
+        got = fs.search("Lindholm bridge opened 1907 toll")
+        assert got["missing_words"] == []
+
+    def test_korean_spacing_and_particles(self, fs, tmp_path):
+        _add(
+            fs,
+            tmp_path,
+            "refund.txt",
+            "\ud658\ubd88 \uae30\uac04\uc740 \uad6c\ub9e4 \ud6c4 7\uc77c\uc785\ub2c8\ub2e4.",
+        )
+        assert (
+            fs.search(
+                "\uad6c\ub9e4 \ud6c4 \ud658\ubd88\uae30\uac04\uc744 \uc54c\ub824\uc918"
+            )["missing_words"]
+            == []
+        )
+        assert fs.search(
+            "\ud658\ubd88 \uc218\uc218\ub8cc\ub294 \uc5bc\ub9c8\uc778\uac00\uc694"
+        )["missing_words"] == ["\uc218\uc218\ub8cc\ub294"]
+
+    def test_with_a_language_model(self, bridge, monkeypatch):
+        class Provider:
+            provider_name = "fake"
+
+            def generate(self, *args):
+                return "It cost nine crowns."
+
+        monkeypatch.setattr(bridge, "_llm_provider", Provider())
+        monkeypatch.setattr(bridge, "_use_provider_rag", True)
+        got = bridge.search("What did the bridge cost?")
+        assert (got["answer"], got["missing_words"]) == (
+            "It cost nine crowns.",
+            ["cost"],
+        )
+
+    def test_nothing_found(self, fs, tmp_path):
+        assert "missing_words" not in fs.search("bridge")

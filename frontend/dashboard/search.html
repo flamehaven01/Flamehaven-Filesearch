@@ -234,6 +234,7 @@
               <h2 class="text-white text-base font-bold">Answer</h2>
             </div>
             <p id="result-answer" class="text-text-secondary-dark text-sm leading-relaxed whitespace-pre-wrap"></p>
+            <p id="result-missing" class="hidden mt-4 text-text-secondary-dark text-xs"></p>
           </div>
 
           <!-- Sources -->
@@ -406,6 +407,11 @@
         document.getElementById("result-mode-badge").textContent = data.search_mode || modeEl.value || "keyword";
         document.getElementById("result-store-badge").textContent = data.store || storeEl.value || "default";
         document.getElementById("result-answer").textContent = data.answer || data.message || "(No answer — try uploading documents first)";
+
+        const missing = data.missing_words || [];
+        const missingEl = document.getElementById("result-missing");
+        missingEl.textContent = `Words of your question that are not in the first source: ${missing.join(", ")}`;
+        missingEl.classList.toggle("hidden", missing.length === 0);
 
         const sourcesEl = document.getElementById("result-sources");
         const sources = data.sources || [];

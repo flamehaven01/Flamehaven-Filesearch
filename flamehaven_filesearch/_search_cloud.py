@@ -172,7 +172,7 @@ class CloudSearchMixin:
             )
 
         if self._use_provider_rag:
-            return self._provider_search(
+            result = self._provider_search(
                 query=query,
                 store_name=store_name,
                 max_tokens=max_tokens,
@@ -181,9 +181,11 @@ class CloudSearchMixin:
                 intent=intent,
                 semantic_results=semantic_results,
             )
+            with self._index_lock:
+                return self._add_missing_words(store_name, result, query, refined)
         if not self._use_native_client:
             with self._index_lock:
-                return self._local_search(
+                result = self._local_search(
                     store_name=store_name,
                     query=refined,
                     max_tokens=max_tokens,
@@ -194,6 +196,7 @@ class CloudSearchMixin:
                     semantic_results=semantic_results,
                     vector_backend=backend_choice,
                 )
+                return self._add_missing_words(store_name, result, query, refined)
 
         try:
             response = self._gemini_search_call(

@@ -200,6 +200,10 @@ uncertain; now it is 9% ([Benchmarks.md](Benchmarks.md#accuracy)).
 FORGE verdict: after RRF resolution, iterates over `docs` and appends any
 non-duplicate URI that produces a valid `_build_snippet()` hit, up to `max_sources`.
 
+After the search, whatever the verdict, `missing_words()` compares the question with the
+whole first document, not only with its best passage, and the result names the words that
+it does not have.
+
 ### Meta-Learner Alpha Adaptation
 
 `SearchMetaLearner` tracks per-store `(mode, confidence)` history. Every 100

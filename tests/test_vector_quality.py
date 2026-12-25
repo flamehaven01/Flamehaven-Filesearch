@@ -1,13 +1,14 @@
 """
-Vector Quality Verification - SIDRCE v2.0 vs Original
+Vector Quality Verification - v2.0 vs Original
 Tests semantic similarity preservation
 """
 
 # flake8: noqa
 
 import sys
+from pathlib import Path
 
-sys.path.insert(0, "D:\\Sanctum\\Flamehaven-Filesearch")
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 print("[>] Vector Quality Test - Unified v2.0\n")
 
@@ -87,7 +88,7 @@ print("  [+] Word weighting effective ✓\n")
 
 print("[+] All Quality Tests PASSED")
 print("\nUnified v2.0 Features:")
-print("  ✓ SIDRCE Signed Hashing")
+print("  ✓ Signed Hashing")
 print("  ✓ Hybrid Word+Char Features")
 print("  ✓ Differential Weighting (2.0x words)")
 print("  ✓ Current LRU Caching")

@@ -8,13 +8,14 @@ import re
 import textwrap
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote, unquote
 
 from .engine.hybrid_search import BM25, _stem, reciprocal_rank_fusion
 from .engine.quality_gate import (
     SearchQualityGate,
     SearchMetaLearner,
+    missing_words,
     word_coverage,
 )
 from .guard import AnswerFilter, build_prompt
@@ -769,6 +770,25 @@ class LocalSearchMixin:
             parts = [counts[uri][1]]
         index, _ = self._bm25_indices[store_name]
         return max(word_coverage(q, parts, index) for q in (query, original))
+
+    def _add_missing_words(
+        self, store_name: str, result: Dict[str, Any], query: str, refined: str
+    ) -> Dict[str, Any]:
+        """Tell which words of the question the first document does not have."""
+        if not result.get("sources"):
+            return result
+        if store_name not in self._bm25_indices or store_name in self._bm25_dirty:
+            self._rebuild_bm25(store_name)
+        uri = self._canonical_uri(result["sources"][0]["uri"])
+        found: Set[str] = set()
+        for u, (_, terms) in self._bm25_counts[store_name].items():
+            if u == uri or u.startswith(f"{uri}#"):
+                found.update(terms)
+        doc = self._get_doc_by_uri(store_name, uri) or {}
+        text = f"{self._doc_title(doc)} {self._doc_content(doc)}"
+        searched = BM25.count_terms(refined)
+        result["missing_words"] = missing_words(query, searched, found, text)
+        return result
 
     def _keyword_ranked_docs(self, store_name: str, query: str) -> List[Dict[str, Any]]:
         """Best passage of each document that has words of the query, best first."""

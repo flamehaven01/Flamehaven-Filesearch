@@ -111,6 +111,7 @@ PostgreSQL vector backend when `VECTOR_BACKEND=postgres`.
   "vector_backend": "auto",
   "search_intent": "informational_technical",
   "search_confidence": 0.82,
+  "missing_words": [],
   "semantic_results": [...],
   "request_id": "..."
 }
@@ -148,6 +149,13 @@ about a known topic whose answer is missing is often not marked. See
   "low_confidence": true
 }
 ```
+
+`missing_words` — words of the question, as typed, that the first source has nowhere,
+in no form: for "What did the bridge cost?" and a document that does not speak of money
+`["cost"]`. Show them next to the answer, or have your program ask again. This is
+information, not a warning: a document can answer in other words. Empty when every word
+is there; not present when nothing was found, in multimodal search, and in answers of
+Gemini's own file search. Corrected typing errors are in `corrections` instead.
 
 ### `POST /api/search/multimodal`
 

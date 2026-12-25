@@ -338,6 +338,8 @@ class SearchResponse(BaseModel):
     search_confidence: Optional[float] = None
     exact_note_match: Optional[bool] = None
     low_confidence: Optional[bool] = None
+    # Words of the question that stand nowhere in the first source
+    missing_words: Optional[List[str]] = None
     # How search_confidence was found: "word_coverage" = share of the question's
     # words in the best passage of the first source, "vector_similarity" = cosine of
     # the best hit (multimodal search). Absent when confidence is None.

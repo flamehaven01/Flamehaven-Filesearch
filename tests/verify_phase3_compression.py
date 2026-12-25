@@ -10,7 +10,7 @@ cache = FileMetadataCache(maxsize=100)
 # Simulate realistic file metadata
 test_files = [
     {
-        "file_path": "D:\\Sanctum\\Flamehaven-Filesearch\\flamehaven_filesearch\\engine\\embedding_generator.py",  # noqa: E501
+        "file_path": "D:\\work\\Flamehaven-Filesearch\\flamehaven_filesearch\\engine\\embedding_generator.py",  # noqa: E501
         "file_name": "embedding_generator.py",
         "file_type": ".py",
         "size_bytes": 15840,
@@ -24,7 +24,7 @@ test_files = [
         "tags": ["python", "embedding", "vectorizer", "dsp"],
     },
     {
-        "file_path": "D:\\Sanctum\\Flamehaven-Filesearch\\tests\\test_gravitas_cache_integration.py",  # noqa: E501
+        "file_path": "D:\\work\\Flamehaven-Filesearch\\tests\\test_gravitas_cache_integration.py",  # noqa: E501
         "file_name": "test_gravitas_cache_integration.py",
         "file_type": ".py",
         "size_bytes": 6446,
@@ -36,7 +36,7 @@ test_files = [
         "tags": ["python", "test", "integration"],
     },
     {
-        "file_path": "D:\\Sanctum\\Flamehaven-Filesearch\\README.md",
+        "file_path": "D:\\work\\Flamehaven-Filesearch\\README.md",
         "file_name": "README.md",
         "file_type": ".md",
         "size_bytes": 25600,

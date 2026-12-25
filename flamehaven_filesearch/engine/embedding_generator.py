@@ -1,6 +1,6 @@
 # Flamehaven Embedding Generator - Gravitas Vectorizer v2.0 (Unified)
 # ZERO torch/transformers dependency - Pure algorithmic semantic hashing
-# Combines SIDRCE hybrid features + current implementation efficiency
+# Signed hashes of words and of parts of words
 #
 # v2.1 patch: EmbeddingProvider abstraction
 #   EMBEDDING_PROVIDER=dsp (default, zero-dep, <1ms)
@@ -76,7 +76,7 @@ class EmbeddingGenerator:
     # Vectors are kept on disk under this name: change it with the vectors
     MODEL_ID = f"dsp2-{MAX_TEXT_LENGTH}"
 
-    # Feature engineering (SIDRCE optimization)
+    # Feature engineering
     CHAR_NGRAM_RANGE = (3, 5)  # 3-5 grams for robustness
     USE_WORD_TOKENS = True
     WORD_WEIGHT = 2.0  # Words more important than n-grams
@@ -100,7 +100,6 @@ class EmbeddingGenerator:
     def _attuned_text(self, text: str) -> str:
         """
         Normalize text to canonical form.
-        Combines current simplicity + SIDRCE robustness.
         """
         if not text:
             return ""
@@ -111,7 +110,7 @@ class EmbeddingGenerator:
         # Collapse whitespace
         text = re.sub(r"\s+", " ", text)
 
-        # Remove noise but keep file-relevant chars (SIDRCE addition)
+        # Remove noise but keep file-relevant chars
         text = re.sub(r"[^\w\s\.\-_/]", "", text)
 
         # Truncate
@@ -122,7 +121,7 @@ class EmbeddingGenerator:
 
     def _extract_features(self, text: str, lang: str = None) -> List[tuple]:
         """
-        Hybrid feature extraction (SIDRCE algorithm) with language-aware tokenization.
+        Hybrid feature extraction with language-aware tokenization.
 
         Returns list of (feature, weight) tuples.
         """
@@ -170,7 +169,7 @@ class EmbeddingGenerator:
 
     def _vectorize_text(self, text: str, lang: str = None) -> Any:
         """
-        SIDRCE Signed Hashing + Current efficiency.
+        Signed hashing of the features.
 
         Algorithm:
         1. Extract hybrid features (language-aware)
@@ -179,7 +178,7 @@ class EmbeddingGenerator:
         """
         vector = [0.0] * self.VECTOR_DIM
 
-        # Signed feature hashing (SIDRCE core algorithm)
+        # Signed feature hashing
         for feature, weight in self._word_features(text, lang=lang):
             idx, sign = _hash_feature(feature, self.VECTOR_DIM)
             vector[idx] += sign * weight

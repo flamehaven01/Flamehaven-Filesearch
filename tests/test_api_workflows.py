@@ -328,3 +328,9 @@ def test_log_lines(capsys):
     finally:
         root.handlers[:] = handlers
         root.setLevel(level)
+
+
+def test_missing_words_reach_the_client(client):
+    _upload(client, "rent.txt", "The rent of the flat is due monthly.")
+    assert _search(client, "rent parking").json()["missing_words"] == ["parking"]
+    assert _search(client, "rent monthly").json()["missing_words"] == []

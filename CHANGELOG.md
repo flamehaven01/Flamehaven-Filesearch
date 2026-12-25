@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- `missing_words` in search results: the words of the question that the first document
+  does not have, in any form. `low_confidence` marks half of the questions whose topic is
+  in the documents but whose answer is not; this names the gap in 13 of 14. It is also on
+  the search page of the dashboard.
+
+### Fixed
+
+- Korean words such as "tell me" lowered `search_confidence`; the English ones did not.
+
+---
+
 ## [1.8.0] - 2026-12-25
 
 What was found by using v1.7.0 with 216 real documents (papers, notes, long chat logs).
@@ -509,8 +524,7 @@ none of them, this version stops all. What stays open is listed in
 ### Validation
 
 - Targeted test suite currently passes with the new Obsidian and exact-note logic.
-- Dense-vault probes were validated against `STRUCTURA/Library/Reserach Thesis`
-  and stored in `data/research_thesis_probe_v4.json` through `v6.json`.
+- Dense-vault probes were validated against a folder of research papers.
 
 ---
 
@@ -518,8 +532,8 @@ none of them, this version stops all. What stays open is listed in
 
 ### Added
 
-- **Quality Gate + Meta-Learner** (`engine/quality_gate.py`): Zero-dependency port
-  of LOGOS omega_scorer and LEDA 4.0.1 DS gate / meta-learning layer.
+- **Quality Gate + Meta-Learner** (`engine/quality_gate.py`): Judges how sure a
+  result is, without new dependencies.
 
   - `compute_search_confidence(raw_score, bm25_uris, semantic_uris)` — Agreement-aware
     confidence: `raw_rrf × max(floor, (overlap + coverage) / 2)` where overlap =
@@ -1350,8 +1364,6 @@ Remaining backend-only (intentional — advanced/flag-gated features):
 
 ### Major Upgrade: Security, Performance, and Production Readiness
 
-**SIDRCE Score**: 0.94 (Certified) - Up from 0.842
-
 This release represents a comprehensive upgrade to production-ready status with critical security fixes, performance optimization, and enterprise-grade monitoring.
 
 ### 🔒 Security (Phase 1 & 3)
@@ -1464,7 +1476,6 @@ This release represents a comprehensive upgrade to production-ready status with 
 - Golden baseline for drift detection
   - Dependencies baseline
   - Security posture
-  - SIDRCE metrics (0.87 → 0.94)
   - Validation commands
   - Rollback procedures
 

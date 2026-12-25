@@ -1,7 +1,6 @@
 """
 Hybrid Search: BM25 + Semantic with Reciprocal Rank Fusion.
-Ported from Flamehaven RAG v2.1 (D:\\Sanctum\\Flamehaven\\RAG\\hybrid_search.py).
-Adapted to use string URIs as doc IDs for cross-list fusion.
+Document IDs are string URIs, so that both rankings can be fused.
 """
 
 import math

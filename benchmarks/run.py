@@ -86,6 +86,7 @@ def accuracy(args, work):
     for mode in MODES:
         ranks = {}
         unsure = {}
+        missing = {}
         for item in data["questions"]:
             answer = searcher.search(
                 item["question"], store_name="bench", search_mode=mode
@@ -103,11 +104,14 @@ def accuracy(args, work):
             for group in groups:
                 ranks.setdefault(group, []).append(rank)
             flag = bool(answer.get("low_confidence"))
+            named = bool(answer.get("missing_words"))
             state = "right" if wanted and rank == 1 else "wrong"
             for group in (state, f"{item['set']}/{state}"):
                 unsure.setdefault(group, []).append(flag)
+                missing.setdefault(group, []).append(named)
             if not wanted:
                 unsure.setdefault(groups[0], []).append(flag)
+                missing.setdefault(groups[0], []).append(named)
             if rank != 1:
                 misses.append((mode, item, found[:3]))
         result[mode] = {
@@ -120,8 +124,11 @@ def accuracy(args, work):
         }
         # a useful flag marks few right answers and most of the others; "wrong"
         # includes the questions that no document answers
-        name = "low_confidence" + ("" if mode == "hybrid" else "_" + mode)
-        result[name] = {k: percent(sum(v), len(v)) for k, v in sorted(unsure.items())}
+        for name, flags in (("low_confidence", unsure), ("missing_words", missing)):
+            name += "" if mode == "hybrid" else "_" + mode
+            result[name] = {
+                k: percent(sum(v), len(v)) for k, v in sorted(flags.items())
+            }
     if args.misses:
         for mode, item, found in misses:
             print(mode, item["kind"], item["question"], item["documents"], found)

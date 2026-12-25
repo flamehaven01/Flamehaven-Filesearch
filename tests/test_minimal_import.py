@@ -4,9 +4,10 @@ Minimal import test - No dependencies, just syntax verification
 
 import os
 import sys
+from pathlib import Path
 
 # Add to path
-sys.path.insert(0, "D:\\Sanctum\\Flamehaven-Filesearch")
+sys.path.insert(0, str(Path(__file__).parent.parent))
 
 print("[1/6] Testing embedding_generator import...")
 try:

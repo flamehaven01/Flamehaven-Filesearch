@@ -133,7 +133,7 @@ class TestGravitasPackQuick:
 
         metadata = {
             "file_name": "test.py",
-            "file_path": "D:\\Sanctum\\test.py",
+            "file_path": "D:\\work\\test.py",
             "size_bytes": 1024,
         }
 

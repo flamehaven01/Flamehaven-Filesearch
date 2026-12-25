@@ -50,6 +50,8 @@ What does not work well:
 
 In v1.6.5 the mark was on most results, right or wrong. Now it can be used to say "probably not in these documents", but not to be sure of an answer: "Who is the landlord of the flat in Mill Street?" finds the lease with every word of the question, and no name in it. `keyword` and `semantic` search now have the mark too: it is on 9% and 0% of the right answers and on 100% and 100% of the questions about something else.
 
+`missing_words` (after v1.8.0) names the words of the question that stand nowhere in the first document. In `hybrid` search it names at least one for 100% of the questions about something else, for 93% (13 of 14) of those whose answer is not there, and for 49% of the right answers, because documents often use other words than the question. So it tells a reader what to check; it does not say that an answer is wrong.
+
 ## Speed
 
 1,000 made-up documents of about 200 words, `PERSIST_PATH` set, called from Python. Middle value of three runs:

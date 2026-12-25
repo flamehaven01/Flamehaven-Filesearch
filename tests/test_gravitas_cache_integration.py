@@ -24,7 +24,7 @@ class TestGravitasPackCacheIntegration(unittest.TestCase):
     def test_compression_roundtrip(self):
         """Metadata survives compression-decompression roundtrip"""
         metadata = {
-            "file_path": "D:\\Sanctum\\test\\example.py",
+            "file_path": "D:\\work\\test\\example.py",
             "file_name": "example.py",
             "file_type": ".py",
             "size_bytes": 2048,
@@ -46,7 +46,7 @@ class TestGravitasPackCacheIntegration(unittest.TestCase):
     def test_compression_actually_compresses(self):
         """Compression reduces memory usage"""
         metadata = {
-            "file_path": "D:\\Sanctum\\very\\long\\path\\to\\deeply\\nested\\directory\\file.py",  # noqa: E501
+            "file_path": "D:\\work\\very\\long\\path\\to\\deeply\\nested\\directory\\file.py",  # noqa: E501
             "file_name": "file.py",
             "file_type": ".py",
             "size_bytes": 999999,
@@ -70,11 +70,11 @@ class TestGravitasPackCacheIntegration(unittest.TestCase):
     def test_multiple_files_compression(self):
         """Compression works across multiple files"""
         files = [
-            ("file1.py", {"file_path": "D:\\Sanctum\\file1.py", "size_bytes": 1024}),
-            ("file2.pdf", {"file_path": "D:\\Sanctum\\file2.pdf", "size_bytes": 2048}),
+            ("file1.py", {"file_path": "D:\\work\\file1.py", "size_bytes": 1024}),
+            ("file2.pdf", {"file_path": "D:\\work\\file2.pdf", "size_bytes": 2048}),
             (
                 "file3.docx",
-                {"file_path": "D:\\Sanctum\\file3.docx", "size_bytes": 4096},
+                {"file_path": "D:\\work\\file3.docx", "size_bytes": 4096},
             ),
         ]
 

@@ -1,12 +1,9 @@
 """
 Search Quality Gate: confidence scoring + quality-gated retry + meta-learning.
 
-Algorithms extracted and adapted from:
-  LEDA 4.0.1 duality_score_v4.py  -> SearchQualityGate (DS/PASS/FORGE/INHIBIT)
-  LEDA 4.0.1 forge_loop.py        -> FORGE retry concept in SearchQualityGate
-  LEDA 4.0.1 meta_learning.py     -> SearchMetaLearner
-
-word_coverage() is the confidence that the gate judges.
+word_coverage() is the confidence that SearchQualityGate judges; missing_words()
+names what a document does not say. SearchMetaLearner follows which kind of search
+works best in a store.
 
 Zero new dependencies: only Python stdlib.
 """
@@ -14,16 +11,17 @@ Zero new dependencies: only Python stdlib.
 from __future__ import annotations
 
 import math
+import re
 import statistics
-from typing import Counter, Dict, Iterable, List, Tuple
+from typing import Container, Counter, Dict, Iterable, List, Tuple
 
 from .hybrid_search import BM25
 
-# -- Tuning constants (analogous to LOGOS jsd_gate=0.06, LEDA theta_low/high) --
+# -- Tuning constants --
 _THETA_PASS: float = 0.75  # confidence above this -> PASS
 _THETA_FORGE: float = 0.45  # confidence above this (but <= PASS) -> FORGE
 _ADAPT_EVERY: int = 100  # queries between MetaLearner adaptation cycles
-_MOMENTUM: float = 0.70  # EMA weight on current alpha (LEDA ema_alpha=0.30 complement)
+_MOMENTUM: float = 0.70  # EMA weight on current alpha
 
 
 # Every question has some of these, whatever it is about
@@ -35,7 +33,7 @@ _QUESTION_WORDS = frozenset(
         "they this to us was we were what when where which who whom whose why will "
         "with would you your much many often long about any please tell "
         # Korean: what, how, where, when, who, why, how much, which, is there,
-        # can I, do I have to, and the like
+        # can I, do I have to, tell me, explain, find, and the like
         "\ubb34\uc5c7 \ubb34\uc5c7\uc778\uac00\uc694 \ubb50 \ubb54\uac00\uc694 "
         "\uc5b4\ub5bb\uac8c \uc5b4\ub514 \uc5b4\ub514\uc11c \uc5b8\uc81c "
         "\ub204\uac00 \ub204\uad6c \uc65c \uc5bc\ub9c8 \uc5bc\ub9c8\ub098 \uba87 "
@@ -43,7 +41,8 @@ _QUESTION_WORDS = frozenset(
         "\uc788\ub294\uc9c0 \uc5c6\ub098\uc694 \ud558\ub098\uc694 \ud574\uc694 "
         "\ud574\uc57c \ud558\ub294 \ud560 \ub420 \ub418\ub098\uc694 \ub3fc\uc694 \uc218 \uac83 "
         "\uadf8 \uc800 \ubc0f \ub4f1 \ub54c \uc880 \uc81c \ub0b4 \uc800\ub294 "
-        "\ub098\ub294"
+        "\ub098\ub294 \uc54c\ub824\uc918 \uc54c\ub824\uc8fc\uc138\uc694 "
+        "\uc124\uba85\ud574\uc918 \uc124\uba85\ud574\uc8fc\uc138\uc694 \ucc3e\uc544\uc918"
     )
 )
 
@@ -66,15 +65,34 @@ def word_coverage(question: str, passages: Iterable[Counter], index: BM25) -> fl
     return round(max(found) / sum(rarity.values()), 4) if terms and found else 0.0
 
 
+def missing_words(
+    question: str, searched: Container[str], found: Container[str], text: str
+) -> List[str]:
+    """
+    Words of the question, as typed, that a document does not have in any form.
+
+    `searched` are the terms that were searched for: words that were left out or
+    corrected do not count. `found` are the terms of the document, `text` is its text.
+    """
+    missing: Dict[str, str] = {}
+    unspaced = ""
+    for word in re.findall(r"\w+", question):
+        terms = [t for t in BM25.count_terms(word) if t not in _QUESTION_WORDS]
+        if not terms or any(t in found or t not in searched for t in terms):
+            continue
+        if terms[0] >= "\uac00":  # Korean words are written together or apart
+            unspaced = unspaced or "".join(text.split())
+            if terms[0] in unspaced:
+                continue
+        missing.setdefault(terms[0], word)
+    return list(missing.values())
+
+
 class SearchQualityGate:
     """
     PASS / FORGE / INHIBIT quality gate for local search results.
 
-    Derived from LEDA 4.0.1:
-      duality_score_v4.fallback_simple_ds() — DS as distance from quality equilibrium
-      forge_loop.ForgeLoop                  — retry-with-best-effort control
-
-    DS = 1 - confidence  (lower DS = higher quality, mirrors LEDA's |E - observed|)
+    DS = 1 - confidence  (lower DS = higher quality)
 
     Thresholds:
         confidence > theta_pass            -> "PASS"    return as-is
@@ -107,13 +125,11 @@ class SearchMetaLearner:
     """
     Per-store search mode performance tracker with EMA alpha adaptation.
 
-    Derived from LEDA 4.0.1 src/core/meta_learning.py::MetaLearningLayer.
     Uses only stdlib statistics module.
 
     Records (mode, confidence) per store. Every `adapt_every` queries,
     compares average confidence for 'semantic'/'hybrid' vs 'keyword' and
-    recommends a new BM25/semantic weighting alpha via EMA momentum — matching
-    LEDA's ema_alpha=0.30 (momentum complement = 0.70).
+    recommends a new BM25/semantic weighting alpha via EMA momentum.
 
     alpha -> 0.2 : keyword/BM25 dominant
     alpha -> 0.8 : semantic dominant
