@@ -45,7 +45,7 @@ Chronos-Grid stores vectors as **int8** by default (`enable_vector_quantization`
 
 Chronos-Grid is the in-memory index for DSP vectors:
 
-- **Storage**: Searches use the vectors in memory. With `PERSIST_PATH` set, documents are saved as JSON and their vectors in one file, `vectors-<version>.bin` (needs NumPy). A vector that is missing there is generated again on startup, so the file can be deleted at any time.
+- **Storage**: Searches use the vectors in memory. With `PERSIST_PATH` set, documents are saved in one SQLite file per store and their vectors in one file, `vectors-<version>.bin` (needs NumPy). A vector that is missing there is generated again on startup, so the file can be deleted at any time.
 - **PostgreSQL**: With `VECTOR_BACKEND=postgres`, vectors are also written to the database and semantic search uses them there. The vectors in memory are generated again on startup.
 
 ---

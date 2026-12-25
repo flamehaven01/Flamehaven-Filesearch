@@ -5,6 +5,8 @@ Target: cover FlamehavenPersistence and get_persistence.
 
 import json
 import os
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -35,43 +37,38 @@ class TestFlamehavenPersistenceInit:
 
 
 class TestSaveStore:
+    @staticmethod
+    def _rows(persist, name, query):
+        with closing(sqlite3.connect(str(persist._stores_dir / name))) as db:
+            return db.execute(query).fetchall()
+
     def test_save_creates_file(self, persist):
         persist.save_store("test_store", [{"title": "doc1"}], {})
-        target = persist._stores_dir / "test_store_docs.json"
-        assert target.exists()
+        assert (persist._stores_dir / "test_store_docs.db").exists()
 
     def test_save_content_correct(self, persist):
-        docs = [{"title": "a", "content": "hello"}]
-        atoms = {"id1": {"chunk": "piece"}}
-        persist.save_store("s1", docs, atoms)
-        with open(persist._stores_dir / "s1_docs.json", encoding="utf-8") as f:
-            data = json.load(f)
-        assert data["store_name"] == "s1"
-        assert data["doc_count"] == 1
-        assert data["atom_count"] == 1
-        assert data["docs"] == docs
-        assert data["atoms"] == atoms
+        doc, atom = {"title": "a", "content": "hello"}, {"chunk": "piece"}
+        persist.save_store("s1", [doc], {"id1": atom})
+        ((data,),) = self._rows(persist, "s1_docs.db", "SELECT data FROM docs")
+        assert json.loads(data) == doc
+        ((uri, data),) = self._rows(
+            persist, "s1_docs.db", "SELECT uri, data FROM atoms"
+        )
+        assert (uri, json.loads(data)) == ("id1", atom)
 
     def test_save_empty_store(self, persist):
-        persist.save_store("empty", [], {})
-        target = persist._stores_dir / "empty_docs.json"
-        assert target.exists()
-        with open(target, encoding="utf-8") as f:
-            data = json.load(f)
-        assert data["doc_count"] == 0
+        assert persist.save_store("empty", [], {})
+        assert self._rows(persist, "empty_docs.db", "SELECT * FROM docs") == []
+        assert persist.has_store("empty")
 
     def test_save_overwrites_previous(self, persist):
         persist.save_store("s2", [{"title": "v1"}], {})
         persist.save_store("s2", [{"title": "v2"}, {"title": "v3"}], {})
-        with open(persist._stores_dir / "s2_docs.json", encoding="utf-8") as f:
-            data = json.load(f)
-        assert data["doc_count"] == 2
+        assert len(self._rows(persist, "s2_docs.db", "SELECT * FROM docs")) == 2
 
     def test_save_schema_version(self, persist):
         persist.save_store("sv", [], {})
-        with open(persist._stores_dir / "sv_docs.json", encoding="utf-8") as f:
-            data = json.load(f)
-        assert data["schema_version"] == 1
+        assert self._rows(persist, "sv_docs.db", "SELECT version FROM state") == [(1,)]
 
 
 class TestLoadStore:
@@ -143,7 +140,7 @@ class TestDeleteStore:
         persist.save_store("todel", [], {})
         result = persist.delete_store("todel")
         assert result is True
-        assert not (persist._stores_dir / "todel_docs.json").exists()
+        assert not (persist._stores_dir / "todel_docs.db").exists()
 
     def test_delete_nonexistent_returns_false(self, persist):
         result = persist.delete_store("doesnt_exist")

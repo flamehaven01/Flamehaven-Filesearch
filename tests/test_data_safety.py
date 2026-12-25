@@ -3,6 +3,8 @@
 import hashlib
 import json
 import logging
+import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -28,6 +30,11 @@ def _write(folder, name, text):
     return str(path)
 
 
+def _old_store(docs):
+    """Content of a store's file of v1.7.0 or older."""
+    return json.dumps({"schema_version": 1, "docs": docs, "atoms": {}})
+
+
 def _titles(fs, store="default"):
     return sorted(d["title"] for d in fs._local_store_docs[store])
 
@@ -39,12 +46,12 @@ class TestSnapshots:
         fs = _open(root)
         for i in range(3):
             fs.upload_file(_write(tmp_path, f"old{i}.txt", f"text number {i}"), "s1")
-        snapshot = root / "stores" / "s1_docs.json"
+        snapshot = root / "stores" / "s1_docs.db"
         if damage == "truncated":
-            snapshot.write_bytes(snapshot.read_bytes()[:-20])
+            snapshot.write_bytes(snapshot.read_bytes()[:-5000])
         else:
-            data = json.loads(snapshot.read_text(encoding="utf-8"))
-            snapshot.write_text(json.dumps({**data, "schema_version": 2}))
+            with closing(sqlite3.connect(str(snapshot))) as db, db:
+                db.execute("UPDATE state SET version = 2")
         before = snapshot.read_bytes()
 
         with caplog.at_level(logging.ERROR):
@@ -75,11 +82,7 @@ class TestSnapshots:
         assert victim.read_text() == "keep me"
 
     def test_file_saved_under_an_older_name_scheme_is_found(self, tmp_path):
-        saved = FlamehavenPersistence(str(tmp_path))
-        saved.save_store("x", [{"title": "t"}], {})
-        (tmp_path / "stores" / "x_docs.json").rename(
-            tmp_path / "stores" / "50%_docs.json"
-        )
+        _write(tmp_path, "stores/50%_docs.json", _old_store([{"title": "t"}]))
         again = FlamehavenPersistence(str(tmp_path))
         assert again.list_persisted_stores() == ["50%"]
         assert again.load_store("50%")[0] == [{"title": "t"}]
@@ -90,10 +93,9 @@ class TestSnapshots:
         assert fs.upload_file(path)["persisted"] is True
 
         def full(*args, **kwargs):
-            raise OSError("No space left on device")
+            raise sqlite3.OperationalError("database or disk is full")
 
-        monkeypatch.setattr("flamehaven_filesearch.persistence.os.replace", full)
-        monkeypatch.setattr("flamehaven_filesearch.persistence.shutil.move", full)
+        monkeypatch.setattr("flamehaven_filesearch.persistence.sqlite3.connect", full)
         result = fs.upload_file(path)
         assert result["persisted"] is False
         assert "not saved" in result["message"]
@@ -227,13 +229,9 @@ def test_searches_during_uploads(tmp_path):
 
 
 def test_old_file_name_with_percent_does_not_replace_another_store(tmp_path):
-    from flamehaven_filesearch.persistence import FlamehavenPersistence
-
-    first = FlamehavenPersistence(str(tmp_path))
-    first.save_store("a b", [{"uri": "u1", "content": "one"}], {})
-    first.save_store("tmp", [{"uri": "u2", "content": "two"}], {})
-    stores = tmp_path / "stores"
-    (stores / "tmp_docs.json").rename(stores / "a%20b_docs.json")
+    for name, content in (("a b", "one"), ("a%20b", "two")):
+        old = _old_store([{"uri": name, "content": content}])
+        _write(tmp_path, f"stores/{name}_docs.json", old)
 
     for _ in range(2):  # the second start must not rename again
         opened = FlamehavenPersistence(str(tmp_path))

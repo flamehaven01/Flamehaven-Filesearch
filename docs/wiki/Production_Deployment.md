@@ -166,7 +166,8 @@ VISION_PROVIDER=auto
 
 ## 8. Backups & Disaster Recovery
 
-- **Documents**: Back up the `PERSIST_PATH` folder (`/srv/flamehaven/data` above).
+- **Documents**: Back up the `PERSIST_PATH` folder (`/srv/flamehaven/data` above),
+  best while nothing is uploaded: a file copied in the middle of a save can be damaged.
   A file there that cannot be read at startup is kept as
   `*.unreadable-<time>` and reported in the log as an error; the store starts
   empty. `vectors-*.bin` need not be in the backup: without it the first start

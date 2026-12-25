@@ -11,8 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Found by using v1.7.0 with 216 real documents (papers, notes, long chat logs).
 
+### Upgrade notes
+
+- **Stores in `PERSIST_PATH` get a new file format.** Each `*_docs.json` is replaced by a
+  `*_docs.db` (SQLite) at the first start, and only deleted once the new file is written
+  and read back. v1.7.0 cannot read the new files: back up the folder first if you may
+  want to go back.
+
 ### Changed
 
+- **An upload saves only its own document.** Before, the whole store was written again
+  after each upload, so uploads got slower with every document.
 - **The answer without a language model shows the passage that answers.** It was cut
   around the first place of any word of the question, often in the middle of a word. Now
   it is the part with most words of the question close together, whole words only: up to
@@ -29,6 +38,8 @@ Found by using v1.7.0 with 216 real documents (papers, notes, long chat logs).
 
 ### Fixed
 
+- Stores whose names differ only in case ("Team" and "team") overwrote each other's
+  documents on Windows and macOS.
 - PDFs from Google Docs: words without a real space between them were stored as one long
   word and not found.
 - PDFs: words cut at the end of a line and words with signs such as the one for "fi" were

@@ -243,7 +243,7 @@ class TestPersistenceHelpers:
         fs._persistence = persist
         fs._local_store_docs["default"] = [{"title": "doc"}]
         fs._snapshot_store("default")
-        assert (persist._stores_dir / "default_docs.json").exists()
+        assert (persist._stores_dir / "default_docs.db").exists()
 
     def test_restore_from_persistence_no_persist(self, fs):
         fs._persistence = None

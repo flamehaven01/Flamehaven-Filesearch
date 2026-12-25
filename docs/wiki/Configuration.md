@@ -232,7 +232,7 @@ reset_all_caches()
   `_local_store_docs` keeps contents in-process. Use `allow_offline=True` for
   unit tests.
 - To keep documents across restarts, set `PERSIST_PATH` to a folder: each store is
-  written there as one JSON file after every upload.
+  one SQLite file there, and every upload is saved before it is answered.
 - Alternatively, enable the PostgreSQL backend
   with `POSTGRES_ENABLED=1` and `POSTGRES_DSN`.
   Install dependencies via `pip install flamehaven-filesearch[postgres]`.

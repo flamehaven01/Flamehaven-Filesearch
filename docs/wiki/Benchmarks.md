@@ -70,7 +70,7 @@ The first search after an upload is slower, in every mode, because it builds the
 
 These runs were made before the last two changes of v1.7.0. Measured on their own, the new `low_confidence` adds 1 to 6 ms per search with 1,000 documents, and leaving out hidden text adds about 0.07 s per million characters and 3 ms per PDF page to an upload.
 
-**Uploads get slower as a store grows**: with `PERSIST_PATH`, the whole store is written after each upload. Use `/api/upload/multiple` for many files (it writes once), or several smaller stores.
+**In v1.7.0 uploads get slower as a store grows**: with `PERSIST_PATH`, the whole store is written after each upload. The code after v1.7.0 writes only the new document. One small file added to an index of 214 real documents (35 MB), middle value of 12 uploads: 44 ms and 0.03 MB written, with v1.7.0's way of saving 2,349 ms and 34.8 MB.
 
 ## Attacks
 
