@@ -76,3 +76,14 @@ def test_unreadable_office_file_is_not_indexed_as_noise(tmp_path, monkeypatch):
         path = tmp_path / name
         path.write_bytes(b"PK\x03\x04 word/document.xml")
         assert "No text" in fs.upload_file(str(path), "s")["message"]
+
+
+@pytest.mark.parametrize(
+    "name, newer", [("a.doc", ".docx"), ("a.xls", ".xlsx"), ("a.ppt", ".pptx")]
+)
+def test_old_office_file_is_told_what_to_do(tmp_path, name, newer):
+    path = tmp_path / name
+    path.write_bytes(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 504)
+    fs = FlamehavenFileSearch(config=Config(api_key=None), allow_offline=True)
+    message = fs.upload_file(str(path), "s")["message"]
+    assert f"Save it as {newer}" in message and "pip install" not in message

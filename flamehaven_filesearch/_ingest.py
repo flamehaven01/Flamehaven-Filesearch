@@ -23,6 +23,12 @@ _NO_TEXT = (
     "No text could be read from this file, so only its name can be found. "
     "PDF and Office files need: pip install flamehaven-filesearch[parsers]"
 )
+# Old formats that no parser of [parsers] reads -> the format that one does
+_OLD_OFFICE = {".doc": ".docx", ".xls": ".xlsx", ".ppt": ".pptx"}
+_NO_TEXT_OLD = (
+    "No text could be read from this old Office format, so only its name can "
+    "be found. Save it as {} and upload it again."
+)
 
 
 _NO_DATABASE = "The database did not accept the document; see the server log."
@@ -557,7 +563,8 @@ class IngestMixin:
         }
         if not content and ext not in self._image_extensions():
             logger.warning("No text extracted from %s", file_path)
-            result["message"] = _NO_TEXT
+            newer = _OLD_OFFICE.get(ext)
+            result["message"] = _NO_TEXT_OLD.format(newer) if newer else _NO_TEXT
         # Persist snapshot so the store survives server restarts
         if save:
             self._report_saved(result, self._snapshot_store(store_name))
