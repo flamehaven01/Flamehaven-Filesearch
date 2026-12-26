@@ -426,7 +426,7 @@ curl -X POST http://localhost:8000/api/admin/keys \
 <summary><b>Slow searches</b></summary>
 
 1. Most of the time is usually the language model: compare with a server that has neither `LLM_PROVIDER` nor `GEMINI_API_KEY`.
-2. Check that NumPy is installed (`pip install numpy`; `[parsers]` brings it along). Without it a `semantic` search over 12,800 passages takes about 1.5 s instead of less than 0.05 s.
+2. Check that NumPy is installed (`pip install numpy`). A plain install does not bring it, and `[parsers]` does only on Python 3.11 or later. Without it a `semantic` search over 12,800 passages takes about 1.5 s instead of less than 0.05 s.
 3. The first search after an upload builds the keyword index again. Upload many files with `/api/upload/multiple`.
 </details>
 

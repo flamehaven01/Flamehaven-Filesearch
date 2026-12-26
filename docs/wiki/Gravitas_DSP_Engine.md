@@ -10,7 +10,7 @@ Traditional semantic search relies on transformer models (BERT, RoBERTa) which r
 
 - **Mathematical Grounding**: Uses signed feature hashing to project text into a fixed-dimensional unit sphere.
 - **No ML dependency**: The vectorizer needs no `torch`, `scipy`, or model download. NumPy is optional: without it the same projection runs in pure Python and returns the same values as a `List[float]` (equal within float32 rounding).
-- **NumPy and in-memory search**: Chronos-Grid (the default `memory` backend) also works without NumPy and returns the same scores, but more slowly. With 1,000 stored vectors a search took a median of 39 ms in pure Python and 2.4 ms with NumPy; with 10,000 it took 385 ms and 27 ms (Python 3.12, one Windows PC). A plain `pip install flamehaven-filesearch` does not install NumPy; for larger stores add it with `pip install numpy`.
+- **NumPy and in-memory search**: Chronos-Grid (the default `memory` backend) also works without NumPy and returns the same scores, but more slowly. With 1,000 stored vectors a search took a median of 163 ms in pure Python and 0.5 ms with NumPy; with 10,000 it took 1.6 s and 5 ms (Python 3.12, one Windows PC). A plain `pip install flamehaven-filesearch` does not install NumPy; for larger stores add it with `pip install numpy`.
 - **Instant Scaling**: Scales linearly with text length and constant initialization time.
 
 ---

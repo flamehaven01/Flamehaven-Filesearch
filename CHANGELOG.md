@@ -15,10 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   start**: 10 to 20 seconds for 12,600 passages on a desktop PC. Nothing needs to be
   uploaded again. With `VECTOR_BACKEND=postgres` the table is made anew in one transaction;
   upgrade all servers that share a database together.
-- **Have NumPy installed for a large store** (`[parsers]` brings it along, the core package
-  does not). Without it, `semantic` and `hybrid` search compare the longer vectors more
-  slowly than 1.8.0 did: about 1.5 s instead of 0.9 s with 12,800 passages, against less
-  than 0.05 s with NumPy.
+- **Have NumPy installed for a large store** (`pip install numpy`). The core package does not
+  bring it, and `[parsers]` does only on Python 3.11 or later, through PyMuPDF. Without it,
+  `semantic` and `hybrid` search compare the longer vectors more slowly than 1.8.0 did: about
+  1.5 s instead of 0.9 s with 12,800 passages, against less than 0.05 s with NumPy.
 
 ### Added
 
