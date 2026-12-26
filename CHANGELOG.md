@@ -38,6 +38,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spelling, not meaning ([Benchmarks.md](docs/wiki/Benchmarks.md#accuracy)).
 - `hybrid` search adds up scores instead of ranks, so that a document which is by far the
   best in one ranking stays first.
+- **Searches take a third to a half less time in a large store, with the same results.**
+  With 12,806 passages of real papers: `keyword` 24 ms instead of 48 ms, `semantic` 24 ms
+  instead of 35 ms, `hybrid` 35 ms instead of 58 ms. A search now reads only the passages
+  that have a word of the question. In return the first search after an upload takes about
+  0.2 s longer there ([Benchmarks.md](docs/wiki/Benchmarks.md#speed)).
 - `semantic` search is about twice as fast with 12,600 passages (22 ms instead of 45 ms),
   although a vector has 1,000 values instead of 384. The file with the vectors is a third
   smaller; in memory a vector takes 1,000 bytes instead of 384.

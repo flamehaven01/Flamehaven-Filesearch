@@ -155,6 +155,24 @@ class TestBM25:
         bm25.fit(["x", "y", "x", "x"])
         assert [hit["id"] for hit in bm25.search("x", top_k=2)] == [0, 2]
 
+    def test_only_documents_with_a_word_of_the_question_are_read(self):
+        bm25 = BM25()
+        bm25.fit(["whales", "trains", "whales and trains", "money"])
+        expected = bm25.search("whales", top_k=9)
+        bm25.doc_freqs[1] = bm25.doc_freqs[3] = None
+        assert bm25.search("whales", top_k=9) == expected
+
+
+def test_confidence_reads_only_the_first_document(fs):
+    expected = fs.search("refund policy for tenants", "s")
+    assert expected["missing_words"] == ["tenants"]
+    counts = fs._bm25_counts["s"]
+    for uri in [u for u in counts if ANSWER_FILE not in u]:
+        counts[uri] = None
+    found = fs.search("refund policy for tenants", "s")
+    for key in ("missing_words", "search_confidence"):
+        assert found[key] == expected[key]
+
 
 def test_unchanged_documents_are_not_read_again(fs, tmp_path, monkeypatch):
     fs.search("refund", "s")

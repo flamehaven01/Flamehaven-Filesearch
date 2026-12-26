@@ -110,6 +110,17 @@ The same run can take twice as long at another moment on this PC, so do not read
 
 **After v1.8.0** `semantic` search takes 7 ms instead of 16 ms and `hybrid` 11 ms instead of 20 ms with the same 1,000 documents, both measured one after the other. The last uploads take 17 ms instead of 15 ms, because the new vectors cover more text.
 
+**Later after v1.8.0** the keyword index lists for every word the passages that have it, so that a search does not read the others. 12,806 passages of real papers, 93 questions, old and new code taken in turns, middle value of three runs each; all results were the same:
+
+| | Before (`e6adcee`) | Now |
+|---|---|---|
+| `keyword` search | 48 ms | 24 ms |
+| `semantic` search | 35 ms | 24 ms |
+| `hybrid` search | 58 ms | 35 ms |
+| Building the keyword index again after an upload | 0.30 s | 0.50 s |
+
+The lists take about 15 MB of memory for this store.
+
 The first search after an upload is slower, in every mode, because it builds the keyword index again.
 
 These runs were made before the last two changes of v1.7.0. Measured on their own, the new `low_confidence` adds 1 to 6 ms per search with 1,000 documents, and leaving out hidden text adds about 0.07 s per million characters and 3 ms per PDF page to an upload.

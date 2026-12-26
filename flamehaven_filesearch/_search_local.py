@@ -6,9 +6,9 @@ Extracted from core.py.
 import logging
 import re
 import textwrap
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, unquote
 
 from .engine.hybrid_search import BM25, _stem, score_fusion
@@ -98,6 +98,11 @@ class LocalSearchMixin:
                 terms = BM25.count_terms(self._build_bm25_corpus_text(doc))
             counts[uri] = (doc, terms)
         self._bm25_counts[store_name] = counts
+        parts: Dict[str, List[Counter]] = defaultdict(list)
+        for uri, (_, terms) in counts.items():
+            if "#" in uri:
+                parts[self._canonical_uri(uri)].append(terms)
+        self._bm25_parts[store_name] = parts
         bm25 = BM25()
         bm25.fit_counts([counts[d.get("uri", "")][1] for d in all_docs])
         self._bm25_indices[store_name] = (bm25, [d.get("uri", "") for d in all_docs])
@@ -774,7 +779,7 @@ class LocalSearchMixin:
         self._refresh_bm25(store_name)
         uri = self._canonical_uri(docs[0]["uri"])
         counts = self._bm25_counts[store_name]
-        parts = [terms for u, (_, terms) in counts.items() if u.startswith(f"{uri}#")]
+        parts = self._bm25_parts[store_name].get(uri, [])
         if not parts and uri in counts:
             parts = [counts[uri][1]]
         index, _ = self._bm25_indices[store_name]
@@ -788,10 +793,8 @@ class LocalSearchMixin:
             return result
         self._refresh_bm25(store_name)
         uri = self._canonical_uri(result["sources"][0]["uri"])
-        found: Set[str] = set()
-        for u, (_, terms) in self._bm25_counts[store_name].items():
-            if u == uri or u.startswith(f"{uri}#"):
-                found.update(terms)
+        _, terms = self._bm25_counts[store_name].get(uri, (None, ()))
+        found = set(terms).union(*self._bm25_parts[store_name].get(uri, ()))
         doc = self._get_doc_by_uri(store_name, uri) or {}
         text = f"{self._doc_title(doc)} {self._doc_content(doc)}"
         searched = BM25.count_terms(refined)

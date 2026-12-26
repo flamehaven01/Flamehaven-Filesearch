@@ -185,6 +185,8 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
         self._bm25_indices: Dict[str, Any] = {}
         # store_name -> uri -> (doc, its word counts), reused while doc is the same
         self._bm25_counts: Dict[str, Dict[str, Any]] = {}
+        # store_name -> uri of a document -> the word counts of its chunks
+        self._bm25_parts: Dict[str, Dict[str, Any]] = {}
         # store_name -> uri -> position in the store's documents
         self._doc_positions: Dict[str, Dict[str, int]] = {}
         # Stores needing BM25 rebuild before next hybrid search
@@ -320,6 +322,7 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
             self.stores.pop(store_name, None)
             self._bm25_indices.pop(store_name, None)
             self._bm25_counts.pop(store_name, None)
+            self._bm25_parts.pop(store_name, None)
             self._doc_positions.pop(store_name, None)
             self._bm25_dirty.discard(store_name)
             self._db_revisions.pop(store_name, None)

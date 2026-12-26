@@ -3,6 +3,7 @@ Keyword search with BM25, and its fusion with the ranking of the vectors.
 Document IDs are string URIs, so that both rankings can be fused.
 """
 
+import heapq
 import math
 import re
 from collections import Counter, defaultdict
@@ -137,6 +138,7 @@ class BM25:
         self.doc_freqs: List[Counter] = []
         self.doc_len: List[int] = []
         self.doc_count: Counter = Counter()  # documents that have a word
+        self.doc_ids: Dict[str, List[int]] = {}  # which ones these are, in order
         self.idf: Dict[str, float] = {}
 
     @staticmethod
@@ -164,9 +166,11 @@ class BM25:
         self.doc_len = [sum(freqs.values()) for freqs in doc_freqs]
         self.avgdl = sum(self.doc_len) / self.corpus_size if self.corpus_size else 0.0
 
-        self.doc_count = Counter()
-        for freqs in doc_freqs:
-            self.doc_count.update(freqs.keys())
+        self.doc_ids = defaultdict(list)
+        for doc_id, freqs in enumerate(doc_freqs):
+            for tok in freqs:
+                self.doc_ids[tok].append(doc_id)
+        self.doc_count = Counter({tok: len(ids) for tok, ids in self.doc_ids.items()})
 
         n = self.corpus_size
         self.idf = {
@@ -214,14 +218,19 @@ class BM25:
         return s
 
     def search(self, query: str, top_k: int = 5) -> List[Dict[str, Any]]:
-        terms = {t: w for t, w in self._weights(query).items() if t in self.idf}
-        wanted = terms.keys()
-        candidates = [
-            i for i, f in enumerate(self.doc_freqs) if not wanted.isdisjoint(f.keys())
-        ]
-        scores = [{"id": i, "score": self._score_terms(terms, i)} for i in candidates]
-        scores.sort(key=lambda x: x["score"], reverse=True)
-        return scores[:top_k]
+        """The best documents by score(), reading only those with a word of the query."""
+        scores: Dict[int, float] = defaultdict(float)
+        k1, b, avgdl = self.k1, self.b, self.avgdl
+        for tok, weight in self._weights(query).items():
+            if tok not in self.idf:
+                continue
+            weight *= self.idf[tok]
+            for i in self.doc_ids[tok]:
+                tf = self.doc_freqs[i][tok]
+                den = tf + k1 * (1 - b + b * (self.doc_len[i] / avgdl))
+                scores[i] += weight * (tf * (k1 + 1) / den)
+        best = heapq.nsmallest(top_k, scores.items(), key=lambda hit: (-hit[1], hit[0]))
+        return [{"id": i, "score": score} for i, score in best]
 
 
 def score_fusion(

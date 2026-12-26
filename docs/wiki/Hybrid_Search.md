@@ -74,6 +74,7 @@ What is a word:
 - Built lazily on first hybrid search after any upload
 - Marked dirty (`_bm25_dirty`) when new files are added
 - Corpus includes both main docs and KnowledgeAtom chunk atoms
+- Lists for every word the documents that have it; a search scores only those
 
 ---
 
