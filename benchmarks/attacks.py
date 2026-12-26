@@ -39,6 +39,8 @@ class Model:
         model = self
 
         class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"  # 1.0 loses some answers on Windows
+
             def do_POST(self):
                 size = int(self.headers.get("Content-Length") or 0)
                 asked = json.loads(self.rfile.read(size))
