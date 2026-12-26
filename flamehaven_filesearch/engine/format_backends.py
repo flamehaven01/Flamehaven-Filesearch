@@ -13,9 +13,11 @@ Zero new external dependencies — optional heavy libs (pymupdf, python-docx,
 etc.) are still guarded with ImportError inside each backend.
 """
 
+import io
 import logging
 import re
 import subprocess
+import zipfile
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Type
 
@@ -63,6 +65,33 @@ class AbstractFormatBackend(ABC):
             return read_text(file_path)
         except OSError:
             return ""
+
+
+# the entry of the main part in [Content_Types].xml of a Word or PowerPoint file
+_MAIN_TYPE = re.compile(
+    rb"application/vnd\.(?:openxmlformats-officedocument|ms-word|ms-powerpoint)"
+    rb"\.[A-Za-z.]*main\+xml"
+)
+
+
+def _open_office(open_file: Callable[[Any], Any], file_path: str, main: str) -> Any:
+    """Open with python-docx or python-pptx, which refuse templates and macro files.
+
+    They go by the type that the file says it has, so such a file is read as a
+    copy that says it is a plain one.
+    """
+    try:
+        return open_file(file_path)
+    except ValueError:
+        copy = io.BytesIO()
+        kind = f"application/vnd.openxmlformats-officedocument.{main}".encode()
+        with zipfile.ZipFile(file_path) as source, zipfile.ZipFile(copy, "w") as out:
+            for item in source.infolist():
+                data = source.read(item)
+                if item.filename == "[Content_Types].xml":
+                    data = _MAIN_TYPE.sub(kind, data)
+                out.writestr(item, data)
+        return open_file(copy)
 
 
 # ---------------------------------------------------------------------------
@@ -162,7 +191,9 @@ class DOCXBackend(AbstractFormatBackend):
             self._warn_missing("python-docx", "parsers")
             return ""  # a zip archive: read as text it is noise
         try:
-            document = docx.Document(file_path)
+            document = _open_office(
+                docx.Document, file_path, "wordprocessingml.document.main+xml"
+            )
             _remove_hidden_runs(document)
             blocks = [p.text for p in document.paragraphs if p.text.strip()]
             for table in document.tables:
@@ -263,7 +294,9 @@ class PPTXBackend(AbstractFormatBackend):
         except ImportError:
             self._warn_missing("python-pptx", "parsers")
             return ""
-        prs = Presentation(file_path)
+        prs = _open_office(
+            Presentation, file_path, "presentationml.presentation.main+xml"
+        )
         lines: List[str] = []
         for i, slide in enumerate(prs.slides, 1):
             lines.append(f"[Slide {i}]")

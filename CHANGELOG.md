@@ -66,6 +66,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Word templates and macro files (`.dotx`, `.docm`, `.dotm`) and PowerPoint templates,
+  shows and their macro forms (`.potx`, `.ppsx`, `.potm`, `.ppsm`) were never read: only
+  their names could be found. Upload them again.
 - PostgreSQL: vectors of an older version or another model stayed in the table and were
   compared with new ones, or kept new ones out if the length differed.
 - Long Korean names with a syllable that also makes verbs ("do", "become") were cut off

@@ -14,7 +14,7 @@ framework is required.
 | `.docx` `.dotx` `.docm` `.dotm` | python-docx (tables included) | `[parsers]` |
 | `.doc` | antiword → python-docx fallback | `[parsers]` + antiword binary |
 | `.xlsx` `.xlsm` | openpyxl (all sheets) | `[parsers]` |
-| `.pptx` `.potx` `.ppsx` `.pptm` | python-pptx (tables + shapes) | `[parsers]` |
+| `.pptx` `.potx` `.ppsx` `.pptm` `.potm` `.ppsm` | python-pptx (tables + shapes) | `[parsers]` |
 | `.rtf` | striprtf | `[parsers]` |
 | `.html` `.htm` `.xhtml` | Internal html.parser extractor | None |
 | `.vtt` | Internal WebVTT regex parser | None |

@@ -4,6 +4,8 @@ Tests for Phase 2 new modules:
   - engine/file_parser.py      (registry-based dispatcher)
 """
 
+import zipfile
+
 import pytest
 
 from flamehaven_filesearch.engine.file_parser import SUPPORTED_EXTENSIONS, extract_text
@@ -360,3 +362,45 @@ class TestXlsxSheetRows:
         sheet = FakeSheet([(None, None), ("A", "B")])
         result = _xlsx_sheet_rows(sheet)
         assert len(result) == 1
+
+
+_OFFICE = "application/vnd.openxmlformats-officedocument."
+_MACRO_WORD = "application/vnd.ms-word."
+_MACRO_SHOW = "application/vnd.ms-powerpoint."
+
+
+@pytest.mark.parametrize(
+    "ext, main_type",
+    [
+        ("dotx", _OFFICE + "wordprocessingml.template.main+xml"),
+        ("docm", _MACRO_WORD + "document.macroEnabled.main+xml"),
+        ("dotm", _MACRO_WORD + "template.macroEnabledTemplate.main+xml"),
+        ("potx", _OFFICE + "presentationml.template.main+xml"),
+        ("ppsx", _OFFICE + "presentationml.slideshow.main+xml"),
+        ("potm", _MACRO_SHOW + "template.macroEnabled.main+xml"),
+        ("ppsm", _MACRO_SHOW + "slideshow.macroEnabled.main+xml"),
+    ],
+)
+def test_office_templates_and_macro_files_are_read(tmp_path, ext, main_type):
+    """The libraries open these only when they are marked as plain documents."""
+    plain = str(tmp_path / "plain")
+    if ext.startswith("d"):
+        docx = pytest.importorskip("docx")
+        document = docx.Document()
+        document.add_paragraph("heliotrope")
+        document.save(plain)
+        kind = "wordprocessingml.document.main+xml"
+    else:
+        pptx = pytest.importorskip("pptx")
+        show = pptx.Presentation()
+        show.slides.add_slide(show.slide_layouts[0]).shapes.title.text = "heliotrope"
+        show.save(plain)
+        kind = "presentationml.presentation.main+xml"
+    path = str(tmp_path / f"file.{ext}")
+    with zipfile.ZipFile(plain) as source, zipfile.ZipFile(path, "w") as out:
+        for item in source.infolist():
+            data = source.read(item)
+            if item.filename == "[Content_Types].xml":
+                data = data.replace((_OFFICE + kind).encode(), main_type.encode())
+            out.writestr(item, data)
+    assert "heliotrope" in extract_text(path)
