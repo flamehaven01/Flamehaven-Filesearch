@@ -66,7 +66,8 @@ Operational caveats kept visible in-repo</p>
 
 | Capability | Detail |
 |---|---|
-| **Search modes** | Keyword (BM25), semantic (vectors), and hybrid (both rankings merged), with correction of typing errors. English and Korean word forms |
+| **Search modes** | Keyword (BM25), semantic (vectors; similar spelling counts, so a typing error still finds the word), and hybrid (both rankings merged). English and Korean word forms |
+| **Sections of a paper** | Ask for the conclusion, the methods or the limitations of a paper and get that section ([how](docs/wiki/Hybrid_Search.md#sections-of-a-paper)) |
 | **Is the answer there?** | `search_confidence` says how much of the question was found; `low_confidence` marks results that probably do not answer it, and `missing_words` names the words of the question that the first document does not have ([how often they are right](docs/wiki/Benchmarks.md)) |
 | **34 file formats** | PDF, DOCX/DOC, XLSX, PPTX, RTF, HTML, CSV, LaTeX, WebVTT, images and plain text, see [Document Parsing](docs/wiki/Document_Parsing.md) |
 | **Built-in vectors** | Hashes of words and parts of words: no model, no download, the same text always gives the same vector. Ollama embeddings are optional |
@@ -78,7 +79,7 @@ Operational caveats kept visible in-repo</p>
 | **Dashboard** | Search, upload, stores, keys and usage in the browser |
 | **Storage** | A folder (SQLite files) or PostgreSQL with pgvector; optional Redis cache |
 
-What changed in each release: [CHANGELOG.md](CHANGELOG.md).
+`missing_words` and the sections of a paper are on the main branch and not yet in the release on PyPI. What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -333,11 +334,11 @@ flowchart TD
         Chunker["TextChunker\n+ KnowledgeAtom\n(chunk atoms)"]
         DSP["DSP v3.0\nEmbedding Generator\n(no model)"]
         BM25["BM25 + Vectors\nHybrid Search"]
-        Scorer["SemanticScorer\n+ TypoCorrector"]
+        Scorer["IntentRefiner\n(keywords)"]
     end
 
     subgraph Storage["Storage Layer"]
-        SQLite[("JSON folder or\nPostgreSQL")]
+        SQLite[("SQLite folder or\nPostgreSQL")]
         Vec[("Vector Store\n(local / pgvector)")]
         Redis[("Redis Cache\n(optional)")]
     end
@@ -425,7 +426,7 @@ curl -X POST http://localhost:8000/api/admin/keys \
 <summary><b>Slow searches</b></summary>
 
 1. Most of the time is usually the language model: compare with a server that has neither `LLM_PROVIDER` nor `GEMINI_API_KEY`.
-2. Install NumPy (`pip install numpy`); without it vector search is about 15 times slower.
+2. Check that NumPy is installed (`pip install numpy`; `[parsers]` brings it along). Without it a `semantic` search over 12,800 passages takes about 1.5 s instead of less than 0.05 s.
 3. The first search after an upload builds the keyword index again. Upload many files with `/api/upload/multiple`.
 </details>
 

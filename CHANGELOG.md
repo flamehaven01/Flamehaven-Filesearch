@@ -12,9 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrade notes
 
 - **The built-in vectors are new, so all of them are computed once more at the first
-  start**: about 10 seconds for 12,600 passages. Nothing needs to be uploaded again. With
-  `VECTOR_BACKEND=postgres` the table is made anew in one transaction; upgrade all servers
-  that share a database together.
+  start**: 10 to 20 seconds for 12,600 passages on a desktop PC. Nothing needs to be
+  uploaded again. With `VECTOR_BACKEND=postgres` the table is made anew in one transaction;
+  upgrade all servers that share a database together.
+- **Have NumPy installed for a large store** (`[parsers]` brings it along, the core package
+  does not). Without it, `semantic` and `hybrid` search compare the longer vectors more
+  slowly than 1.8.0 did: about 1.5 s instead of 0.9 s with 12,800 passages, against less
+  than 0.05 s with NumPy.
 
 ### Added
 
@@ -38,14 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spelling, not meaning ([Benchmarks.md](docs/wiki/Benchmarks.md#accuracy)).
 - `hybrid` search adds up scores instead of ranks, so that a document which is by far the
   best in one ranking stays first.
-- **Searches take a third to a half less time in a large store, with the same results.**
-  With 12,806 passages of real papers: `keyword` 24 ms instead of 48 ms, `semantic` 24 ms
-  instead of 35 ms, `hybrid` 35 ms instead of 58 ms. A search now reads only the passages
-  that have a word of the question. In return the first search after an upload takes about
-  0.2 s longer there ([Benchmarks.md](docs/wiki/Benchmarks.md#speed)).
-- `semantic` search is about twice as fast with 12,600 passages (22 ms instead of 45 ms),
-  although a vector has 1,000 values instead of 384. The file with the vectors is a third
-  smaller; in memory a vector takes 1,000 bytes instead of 384.
+- **Searches are at least twice as fast in a large store.** With 12,806 passages of real
+  papers and NumPy, middle value of six runs taken in turns with 1.8.0 on a busy PC:
+  `keyword` 15 ms instead of 57 ms, `semantic` 19 ms instead of 84 ms, `hybrid` 30 ms
+  instead of 100 ms. The first search after an upload takes 0.1 to 0.2 s longer there
+  ([Benchmarks.md](docs/wiki/Benchmarks.md#speed)).
+- A vector has 1,000 values instead of 384. The file with the vectors is a third smaller;
+  in memory a vector takes 1,000 bytes instead of 384.
 - **Korean search no longer depends on spacing.** Nouns that the question writes together
   and the document apart, or the other way round, are found in `keyword` and `hybrid`
   search: 95% instead of 29% of such questions get the right document first. A part of a

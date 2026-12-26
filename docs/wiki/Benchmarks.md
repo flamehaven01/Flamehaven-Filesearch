@@ -121,6 +121,8 @@ The same run can take twice as long at another moment on this PC, so do not read
 
 The lists take about 15 MB of memory for this store.
 
+Against v1.8.0 itself, with the same documents, six runs each in turns on a busy PC: `keyword` 57 to 15 ms, `semantic` 84 to 19 ms, `hybrid` 100 to 30 ms, building the keyword index 0.43 to 0.56 s. Without NumPy the vectors are compared in pure Python, and the longer vectors cost more there: a `semantic` search takes about 1.5 s instead of 0.9 s.
+
 The first search after an upload is slower, in every mode, because it builds the keyword index again.
 
 These runs were made before the last two changes of v1.7.0. Measured on their own, the new `low_confidence` adds 1 to 6 ms per search with 1,000 documents, and leaving out hidden text adds about 0.07 s per million characters and 3 ms per PDF page to an upload.
