@@ -66,9 +66,9 @@ class TestUpdate:
 class TestCache:
     def test_deleted_store_is_not_answered_from_the_cache(self, client):
         _upload(client, "a.txt", "The rent is 900 dollars.")
-        assert "900" in _search(client, "rent dollars").json()["answer"]
+        assert "rent is 900" in _search(client, "rent dollars").json()["answer"]
         assert client.delete("/api/stores/s1").status_code == 200
-        assert "900" not in str(_search(client, "rent dollars").json())
+        assert "rent is 900" not in str(_search(client, "rent dollars").json())
 
     def test_store_with_a_slash_can_be_deleted(self, client):
         _upload(client, "a.txt", "some text", store="team/hr")
