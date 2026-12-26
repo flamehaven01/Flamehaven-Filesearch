@@ -117,6 +117,7 @@ class ChronosGrid:
         self._matrices: Dict[int, Tuple[List[int], Any, Any]] = {}
         self._essence_glyphs: List[Any] = []
         self._vector_index: Dict[Any, int] = {}  # glyph -> position in the above
+        self._norms: Dict[Any, float] = {}  # glyph -> length of its vector, no NumPy
 
         # Optional HNSW index for vector search
         self._hnsw_index = None
@@ -227,6 +228,7 @@ class ChronosGrid:
         """Insert or update a quantized vector in the in-memory index."""
         quantized = self._quantize_vector(vector_essence)
         self._matrices.clear()
+        self._norms.pop(glyph, None)
         v_idx = self._vector_index.get(glyph)
         if v_idx is not None:
             self._vector_essences[v_idx] = quantized
@@ -298,6 +300,7 @@ class ChronosGrid:
                 break
         self._spark_buffer.pop(glyph, None)
 
+        self._norms.pop(glyph, None)
         v_idx = self._vector_index.pop(glyph, None)
         if v_idx is not None:
             # The last vector takes the free place
@@ -439,14 +442,22 @@ class ChronosGrid:
     def _pure_vector_resonance(
         self, query_vector_essence: Any, top_k: int, accept: Optional[Callable] = None
     ) -> List[Tuple[Any, float]]:
-        """Brute-force cosine similarity without NumPy."""
+        """
+        Brute-force cosine similarity without NumPy. A question fills few places
+        of its vector, so only those are multiplied.
+        """
         query = list(query_vector_essence)
-        query_norm = math.sqrt(sum(map(mul, query, query)))
+        used = [i for i, value in enumerate(query) if value]
+        weights = [query[i] for i in used]
+        query_norm = math.sqrt(sum(map(mul, weights, weights)))
         scored = []
         for idx in self._comparable(len(query), accept):
-            vector = self._vector_essences[idx]
-            norm = query_norm * math.sqrt(sum(map(mul, vector, vector)))
-            score = sum(map(mul, query, vector)) / norm if norm > 0 else 0.0
+            glyph, vector = self._essence_glyphs[idx], self._vector_essences[idx]
+            if glyph not in self._norms:
+                self._norms[glyph] = math.sqrt(sum(map(mul, vector, vector)))
+            norm = query_norm * self._norms[glyph]
+            values = map(vector.__getitem__, used)
+            score = sum(map(mul, weights, values)) / norm if norm > 0 else 0.0
             scored.append((score, idx))
         scored.sort(reverse=True)
 
@@ -539,6 +550,7 @@ class ChronosGrid:
         self._matrices = {}
         self._essence_glyphs = []
         self._vector_index = {}
+        self._norms = {}
         self._hnsw_index = None
         self._hnsw_labels = {}
         self._hnsw_reverse_labels = {}

@@ -162,3 +162,14 @@ def test_hnsw_query_of_another_length_finds_nothing():
     grid = _grid(default_module, TEXTS[:1])
     grid._hnsw_index = Index()
     assert grid._hnsw_vector_resonance([0.5] * 768, 3) == []
+
+
+def test_query_with_a_single_value(module):
+    grid = module.ChronosGrid(config=module.ChronosConfig())
+    grid.inject_essence("a", "a", [3.0, 4.0, 0.0])
+    grid.inject_essence("b", "b", [0.0, 0.0, 1.0])
+    found = grid.seek_vector_resonance([1.0, 0.0, 0.0], top_k=2)
+    assert [essence for essence, _ in found] == ["a", "b"]
+    assert found[0][1] == pytest.approx(0.6, abs=0.01)
+    others = grid.seek_vector_resonance([1.0, 0.0, 0.0], accept=lambda g: g != "a")
+    assert [essence for essence, _ in others] == ["b"]
