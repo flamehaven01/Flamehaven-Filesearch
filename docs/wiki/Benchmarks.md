@@ -121,7 +121,7 @@ The same run can take twice as long at another moment on this PC, so do not read
 
 The lists take about 15 MB of memory for this store.
 
-Against v1.8.0 itself, with the same documents, six runs each in turns on a busy PC: `keyword` 57 to 15 ms, `semantic` 84 to 19 ms, `hybrid` 100 to 30 ms, building the keyword index 0.43 to 0.56 s. Without NumPy the vectors are compared in pure Python, and the longer vectors cost more there: a `semantic` search takes about 1.5 s instead of 0.9 s.
+Against v1.8.0 itself, with the same documents, six runs each in turns on a busy PC: `keyword` 57 to 15 ms, `semantic` 84 to 19 ms, `hybrid` 100 to 30 ms, building the keyword index 0.43 to 0.56 s. Without NumPy the vectors are compared in pure Python: a `semantic` search with 12,800 passages takes about 0.2 s, against 0.6 s with 1.8.0.
 
 The first search after an upload is slower, in every mode, because it builds the keyword index again.
 

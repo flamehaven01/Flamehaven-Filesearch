@@ -15,10 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   start**: 10 to 20 seconds for 12,600 passages on a desktop PC. Nothing needs to be
   uploaded again. With `VECTOR_BACKEND=postgres` the table is made anew in one transaction;
   upgrade all servers that share a database together.
-- **Have NumPy installed for a large store** (`pip install numpy`). The core package does not
-  bring it, and `[parsers]` does only on Python 3.11 or later, through PyMuPDF. Without it,
-  `semantic` and `hybrid` search compare the longer vectors more slowly than 1.8.0 did: about
-  1.5 s instead of 0.9 s with 12,800 passages, against less than 0.05 s with NumPy.
+- **`[api]` now installs NumPy**, which searches the vectors of a large store many times
+  faster: with 12,800 passages a `semantic` search takes less than 0.05 s with it and about
+  0.2 s without (1.8.0 without NumPy: about 0.6 s). Without NumPy the first search after a
+  start takes about 1 s. For the core package alone, add it with `pip install numpy`.
+- **`[parsers]` stays on PyMuPDF 1.x.** 2.x also installs ONNX Runtime and other packages
+  for features not used here. pip replaces an installed 2.x with 1.x; what 2.x brought along
+  stays until you remove it.
 
 ### Added
 
@@ -69,6 +72,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Word templates and macro files (`.dotx`, `.docm`, `.dotm`) and PowerPoint templates,
   shows and their macro forms (`.potx`, `.ppsx`, `.potm`, `.ppsm`) were never read: only
   their names could be found. Upload them again.
+- An old Office file (`.doc`, `.xls`, `.ppt`) that cannot be read now says to save it in
+  the new format, instead of to install `[parsers]`.
 - PostgreSQL: vectors of an older version or another model stayed in the table and were
   compared with new ones, or kept new ones out if the length differed.
 - Long Korean names with a syllable that also makes verbs ("do", "become") were cut off

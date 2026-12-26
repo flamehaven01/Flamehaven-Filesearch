@@ -23,6 +23,8 @@ framework is required.
 | `.jpg` `.jpeg` `.png` `.tif` `.tiff` `.bmp` `.webp` | pytesseract OCR | `[vision]` |
 | `.md` `.txt` `.text` `.qmd` `.rmd` | Plain UTF-8 read | None |
 
+`.xls` and `.ppt` are accepted, but no text is read from them, so only their names can be found: save them as `.xlsx` or `.pptx`.
+
 ---
 
 ## Quick Usage
