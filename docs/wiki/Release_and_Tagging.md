@@ -17,8 +17,8 @@
 6. Tag the commit and push the tag:
 
    ```bash
-   git tag -a v1.8.0 -m "v1.8.0"
-   git push origin v1.8.0
+   git tag -a v1.9.0 -m "v1.9.0"
+   git push origin v1.9.0
    ```
 
 7. Publish a release for the tag on GitHub. **This uploads the package to PyPI**, after `.github/workflows/publish.yml` has compared the tag with the version and run all checks again, and a version on PyPI cannot be replaced. A pushed tag or a draft uploads nothing.

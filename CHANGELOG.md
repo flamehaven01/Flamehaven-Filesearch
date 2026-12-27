@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.9.0] - 2026-12-27
+
+`semantic` search finds the right document far more often, a large store is searched
+faster, and Korean no longer depends on spacing.
 
 ### Upgrade notes
 
@@ -21,7 +24,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   start takes about 1 s. For the core package alone, add it with `pip install numpy`.
 - **`[parsers]` stays on PyMuPDF 1.x.** 2.x also installs ONNX Runtime and other packages
   for features not used here. pip replaces an installed 2.x with 1.x; what 2.x brought along
-  stays until you remove it.
+  stays until you remove it. When you upgrade from 1.8.0 on Python 3.11 or later with
+  `[parsers]`, pip can report that `pymupdf4llm` and `pymupdf-layout` require PyMuPDF 2.
+  The upgrade has worked: PDF files are read as before. To end the message, run
+  `pip uninstall pymupdf4llm pymupdf-layout onnxruntime`, unless you use them yourself.
 
 ### Added
 

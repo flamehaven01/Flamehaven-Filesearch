@@ -79,7 +79,7 @@ Operational caveats kept visible in-repo</p>
 | **Dashboard** | Search, upload, stores, keys and usage in the browser |
 | **Storage** | A folder (SQLite files) or PostgreSQL with pgvector; optional Redis cache |
 
-`missing_words` and the sections of a paper are on the main branch and not yet in the release on PyPI. What changed in each release: [CHANGELOG.md](CHANGELOG.md).
+What changed in each release: [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
@@ -305,11 +305,11 @@ All settings: [Configuration Reference](docs/wiki/Configuration.md).
 
 Measured on one Windows PC with 8 processors, with the built-in vectors and without a language model:
 
-| | v1.6.5 | v1.8.0 |
+| | v1.6.5 | v1.9.0 |
 |---|---|---|
-| Right document first, `hybrid` / `keyword` (43 questions not used while improving the search, 178 documents) | 77% / 28% | 81% / 81% |
-| Search in 1,000 documents, `hybrid` / `keyword` | 207 ms / 80 ms (commit `ec6f555`, shortly after v1.6.5) | 43 ms / 11 ms (v1.7.0) |
-| Add a small file to 214 real documents | 2,349 ms (v1.7.0) | 44 ms |
+| Right document first, `hybrid` / `keyword` / `semantic` (43 questions not used while improving the search, 178 documents) | 77% / 28% / 30% | 86% / 86% / 86% |
+| Search in 1,000 documents, `hybrid` / `keyword` | 207 ms / 80 ms (commit `ec6f555`, shortly after v1.6.5) | 22 ms / 16 ms (v1.8.0 in the same turns: 66 ms / 28 ms) |
+| Add a small file to 214 real documents | 2,349 ms (v1.7.0) | 43 ms |
 | Attacks stopped, of 28 | 0 | 28 |
 
 How it was measured, what does not work well, and how to repeat it: [Benchmarks](docs/wiki/Benchmarks.md).
@@ -388,7 +388,7 @@ Documents are text from strangers, and a language model may follow what is writt
 
 Around it: API keys for single stores, a stop after 20 wrong keys per minute, size limits before a body is read, security headers, a log with request numbers.
 
-`python benchmarks/run.py attacks` runs 28 attacks against a real server: v1.6.5 stops none of them, v1.8.0 stops all. That is no proof of safety. A model can still be persuaded by text that everybody can see, so check answers that matter. Limits, and how to report a problem: [SECURITY.md](SECURITY.md).
+`python benchmarks/run.py attacks` runs 28 attacks against a real server: v1.6.5 stops none of them, v1.9.0 stops all. That is no proof of safety. A model can still be persuaded by text that everybody can see, so check answers that matter. Limits, and how to report a problem: [SECURITY.md](SECURITY.md).
 
 Use HTTPS (nginx, Traefik) and a random admin key:
 
