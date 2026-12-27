@@ -11,6 +11,7 @@ Versioned documentation for `Flamehaven-Filesearch`.
 | [Configuration](Configuration.md) | Environment variables, config fields, provider/backend options |
 | [Document Parsing](Document_Parsing.md) | Supported formats and extraction behavior |
 | [Hybrid Search](Hybrid_Search.md) | BM25, semantic retrieval, their fusion, KnowledgeAtom flow |
+| [Search for AI Agents](Search_for_AI_Agents.md) | Passages for a program with its own language model, checked quotes, remembered questions |
 | [Built-in vectors](Gravitas_DSP_Engine.md) | What they can do and what not |
 | [Benchmarks](Benchmarks.md) | Accuracy, speed, attacks, and how to repeat them |
 | [Security](../../SECURITY.md) | What is protected and what is not |

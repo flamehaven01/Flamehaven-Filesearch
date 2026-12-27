@@ -69,6 +69,7 @@ Operational caveats kept visible in-repo</p>
 | **Search modes** | Keyword (BM25), semantic (vectors; similar spelling counts, so a typing error still finds the word), and hybrid (both rankings merged). English and Korean word forms |
 | **Sections of a paper** | Ask for the conclusion, the methods or the limitations of a paper and get that section ([how](docs/wiki/Hybrid_Search.md#sections-of-a-paper)) |
 | **Is the answer there?** | `search_confidence` says how much of the question was found; `low_confidence` marks results that probably do not answer it, and `missing_words` names the words of the question that the first document does not have ([how often they are right](docs/wiki/Benchmarks.md)) |
+| **For AI agents** | An agent with its own model gets up to 20 passages to read, has its quote checked, and can have the question remembered so that it is found without a model next time ([how](docs/wiki/Search_for_AI_Agents.md)) |
 | **34 file formats** | PDF, DOCX/DOC, XLSX, PPTX, RTF, HTML, CSV, LaTeX, WebVTT, images and plain text, see [Document Parsing](docs/wiki/Document_Parsing.md) |
 | **Built-in vectors** | Hashes of words and parts of words: no model, no download, the same text always gives the same vector. Ollama embeddings are optional |
 | **Answers** | Gemini, OpenAI, Anthropic, Ollama or any OpenAI-compatible server; without one you get the best passages |
@@ -448,6 +449,7 @@ More: [Troubleshooting Guide](docs/wiki/Troubleshooting.md).
 |-------|-------------|
 | [Document Parsing](docs/wiki/Document_Parsing.md) | Supported formats, internal parsers, RAG chunking |
 | [Hybrid Search](docs/wiki/Hybrid_Search.md) | How documents are ranked, and how `search_confidence` is computed |
+| [Search for AI Agents](docs/wiki/Search_for_AI_Agents.md) | Passages, checked quotes and remembered questions for Claude Code, Codex and other agents |
 | [Obsidian Light Mode](docs/wiki/Obsidian_Light_Mode.md) | Markdown-first vault ingest, exact note resolution, dense-note retrieval tuning |
 | [Framework Integrations](docs/wiki/Framework_Integrations.md) | LangChain, LlamaIndex, Haystack, CrewAI adapters |
 | [API Reference](docs/wiki/API_Reference.md) | REST endpoints, payloads, rate limits |

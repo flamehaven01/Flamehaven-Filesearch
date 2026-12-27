@@ -159,6 +159,21 @@ information, not a warning: a document can answer in other words. Empty when eve
 is there; not present when nothing was found, in multimodal search, and in answers of
 Gemini's own file search. Corrected typing errors are in `corrections` instead.
 
+### `POST /api/passages`
+
+Up to 20 passages (`limit`: 1 to 50) for a program that reads them with its own language
+model. Body: `query`, `store_name`, `rewrites` (up to 5 other wordings of the question),
+`limit`. Permission `search`.
+
+### `POST /api/passages/confirm`
+
+Whether a `quote` stands word for word in the passage `passage_id`; with `remember` (the
+question it answers) later searches find the passage by the words of that question. Body:
+`passage_id`, `quote`, `store_name`, `remember`. Permission `search`, with `remember` also
+`upload`.
+
+Both fully: [Search_for_AI_Agents.md](Search_for_AI_Agents.md).
+
 ### `POST /api/search/multimodal`
 
 Multimodal search with text + optional image input. Disabled by default.

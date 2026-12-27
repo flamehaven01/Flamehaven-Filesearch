@@ -28,6 +28,7 @@ from .persistence import FlamehavenPersistence, VectorFile, get_persistence
 from .storage import MemoryMetadataStore, create_metadata_store
 from .vector_store import create_vector_store
 from ._ingest import IngestMixin
+from ._passages import PassageMixin
 from ._search_local import LocalSearchMixin
 from ._search_cloud import CloudSearchMixin
 
@@ -59,7 +60,9 @@ class _SavedVectors:
             self._file.write(self._used.items(), append=False)
 
 
-class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
+class FlamehavenFileSearch(
+    IngestMixin, LocalSearchMixin, CloudSearchMixin, PassageMixin
+):
     """
     FLAMEHAVEN FileSearch - Open source semantic document search
 
@@ -187,6 +190,7 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
         self._bm25_counts: Dict[str, Dict[str, Any]] = {}
         # store_name -> uri of a document -> the word counts of its chunks
         self._bm25_parts: Dict[str, Dict[str, Any]] = {}
+        self._bm25_asked: Dict[str, Dict[str, str]] = {}
         # store_name -> uri -> position in the store's documents
         self._doc_positions: Dict[str, Dict[str, int]] = {}
         # Stores needing BM25 rebuild before next hybrid search
@@ -323,6 +327,7 @@ class FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin):
             self._bm25_indices.pop(store_name, None)
             self._bm25_counts.pop(store_name, None)
             self._bm25_parts.pop(store_name, None)
+            self._bm25_asked.pop(store_name, None)
             self._doc_positions.pop(store_name, None)
             self._bm25_dirty.discard(store_name)
             self._db_revisions.pop(store_name, None)

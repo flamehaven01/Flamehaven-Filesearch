@@ -182,6 +182,20 @@ def test_two_servers_see_the_same(config, tmp_path):
     assert "s" not in two.list_stores()
 
 
+def test_remembered_words_are_in_the_database(config, tmp_path):
+    one, two = _open(config), _open(config)
+    _add(one, tmp_path, "a.txt", LONG)
+    _add(one, tmp_path, "b.txt", "Soup is hot.")
+    for asked, quote in (("ice masses", "about glaciers"), ("broth", "Soup is hot")):
+        found = one.find_passages(quote, "s")["passages"]
+        passage = next(p for p in found if quote in p["text"])
+        answer = one.confirm_passage(passage["id"], quote, "s", remember=asked)
+        assert answer["remembered"] == asked.split()
+        for searcher in (one, two, _open(config)):
+            assert quote in searcher.find_passages(asked, "s")["passages"][0]["text"]
+            assert _titles(searcher, asked) == [passage["title"]]
+
+
 def test_database_goes_away(config, tmp_path, monkeypatch):
     fs = _open(config)
     _add(fs, tmp_path, "a.txt", "The garage is open until nine.")

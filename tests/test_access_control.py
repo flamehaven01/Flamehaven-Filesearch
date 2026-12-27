@@ -43,6 +43,14 @@ def _calls(client, key):
         "batch": client.post(
             "/api/batch-search", headers=head, json={"queries": [{"query": "rent"}]}
         ).status_code,
+        "passages": client.post(
+            "/api/passages", headers=head, json={"query": "rent"}
+        ).status_code,
+        "confirm": client.post(
+            "/api/passages/confirm",
+            headers=head,
+            json={"passage_id": "none", "quote": "rent"},
+        ).status_code,
         "create": client.post(
             "/api/stores", headers=head, json={"name": "s1"}
         ).status_code,
@@ -53,7 +61,7 @@ def _calls(client, key):
 @pytest.mark.parametrize(
     "permission,allowed",
     [
-        ("search", {"search", "search_get", "batch"}),
+        ("search", {"search", "search_get", "batch", "passages", "confirm"}),
         ("upload", {"upload", "upload_multiple"}),
         ("stores", {"create", "delete"}),
         (
@@ -64,6 +72,8 @@ def _calls(client, key):
                 "search",
                 "search_get",
                 "batch",
+                "passages",
+                "confirm",
                 "create",
                 "delete",
             },

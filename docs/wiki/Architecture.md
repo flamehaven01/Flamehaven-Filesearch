@@ -36,11 +36,12 @@ Request → │ FastAPI Router│ ─────> │ Middleware  │ ──┐
 
 ## 2. Core Architecture
 
-`FlamehavenFileSearch` is a thin orchestrator composed of three focused mixins:
+`FlamehavenFileSearch` is a thin orchestrator composed of four focused mixins:
 
 ```
 core.py
-  FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin)
+  FlamehavenFileSearch(IngestMixin, LocalSearchMixin, CloudSearchMixin,
+                       PassageMixin)
     __init__ / create_store / list_stores / delete_store / get_metrics
 
 _ingest.py — IngestMixin
@@ -55,6 +56,9 @@ _search_cloud.py — CloudSearchMixin
   + shared helpers: _resolve_search_params / _ensure_store /
     _query_vector_backend / _driftlock_validate /
     _extract_grounding_sources / _gemini_search_call
+
+_passages.py — PassageMixin
+  find_passages / confirm_passage: for a caller with its own language model
 ```
 
 `FlamehavenFileSearch` supports three primary search modes:

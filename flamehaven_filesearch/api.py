@@ -64,6 +64,7 @@ from .auth import APIKeyInfo, KeyDatabaseError
 from .batch_routes import router as batch_router
 from .cache import get_all_cache_stats, register_search_cache
 from .config import Config
+from ._passages import PASSAGES
 from .core import FlamehavenFileSearch
 from .dashboard import router as dashboard_router
 from .exceptions import (
@@ -84,6 +85,7 @@ from .middlewares import (
 )
 from .security import (
     get_current_api_key,
+    has_permission,
     is_local_request,
     may_use_store,
     optional_api_key,
@@ -344,6 +346,32 @@ class SearchResponse(BaseModel):
     # words in the best passage of the first source, "vector_similarity" = cosine of
     # the best hit (multimodal search). Absent when confidence is None.
     confidence_method: Optional[str] = None
+
+
+class PassagesRequest(BaseModel):
+    """Search by a program that reads the passages itself"""
+
+    query: str = Field(..., description="The question")
+    store_name: str = Field(default="default", description="Store to search")
+    rewrites: List[str] = Field(
+        default_factory=list,
+        max_length=5,
+        description="The question again in words that a document may use",
+    )
+    limit: int = Field(default=PASSAGES, ge=1, le=50, description="Most passages")
+
+
+class ConfirmRequest(BaseModel):
+    """A quote to check against the passage it was taken from"""
+
+    passage_id: str = Field(..., description="id from POST /api/passages")
+    quote: str = Field(..., description="Words of the passage, copied exactly")
+    store_name: str = Field(default="default", description="Store of the passage")
+    remember: Optional[str] = Field(
+        None,
+        description="The question that the passage answers: later searches find the "
+        "passage by its words. Needs the permission 'upload'",
+    )
 
 
 class UploadResponse(BaseModel):
@@ -1172,6 +1200,61 @@ async def search_get_legacy(
     )
 
 
+def _passage_result(result: dict, request_id: str) -> dict:
+    if result["status"] == "error":
+        code = 404 if "not found" in result["message"] else 400
+        raise HTTPException(status_code=code, detail=result["message"])
+    return {**result, "request_id": request_id}
+
+
+@app.post("/api/passages", tags=["Search"])
+@limiter.limit(_SEARCH_RATE)
+async def find_passages(
+    request: Request,
+    body: PassagesRequest,
+    api_key: APIKeyInfo = Depends(require_permission("search")),
+):
+    """
+    Passages to answer from, for a program that brings its own language model
+    (Rate limited: 100/min)
+    """
+    require_store(api_key, body.store_name)
+    if not searcher:
+        raise ServiceUnavailableError("FileSearch", "Service not initialized")
+    query, *rewrites = [
+        validate_search_request(text)[0] for text in (body.query, *body.rewrites)
+    ]
+    result = await run_in_threadpool(
+        searcher.find_passages, query, body.store_name, rewrites, body.limit
+    )
+    return _passage_result(result, get_request_id(request))
+
+
+@app.post("/api/passages/confirm", tags=["Search"])
+@limiter.limit(_SEARCH_RATE)
+async def confirm_passage(
+    request: Request,
+    body: ConfirmRequest,
+    api_key: APIKeyInfo = Depends(require_permission("search")),
+):
+    """
+    Whether a quote stands in a passage; can remember the question that the passage
+    answers (Rate limited: 100/min)
+    """
+    require_store(api_key, body.store_name)
+    if body.remember is not None and not has_permission(api_key, "upload"):
+        raise HTTPException(403, detail="Permission 'upload' required to remember")
+    if not searcher:
+        raise ServiceUnavailableError("FileSearch", "Service not initialized")
+    remember = body.remember and validate_search_request(body.remember)[0]
+    result = await run_in_threadpool(
+        searcher.confirm_passage, body.passage_id, body.quote, body.store_name, remember
+    )
+    if result.get("remembered"):
+        _index_changed()
+    return _passage_result(result, get_request_id(request))
+
+
 # Store management endpoints
 @app.post("/api/stores", tags=["Stores"])
 @limiter.limit("20/minute")
@@ -1394,6 +1477,8 @@ async def root():
             "upload_multiple": "POST /api/upload/multiple (5/min)",
             "search": "POST /api/search or GET /api/search?q=... (100/min)",
             "search_multimodal": "POST /api/search/multimodal (60/min)",
+            "passages": "POST /api/passages (100/min)",
+            "confirm_passage": "POST /api/passages/confirm (100/min)",
             "stores": "GET /api/stores (100/min)",
             "metrics": "GET /metrics (admin-only, 100/min, disabled by default)",
             "prometheus": "GET /prometheus (admin-only, 100/min, disabled by default)",

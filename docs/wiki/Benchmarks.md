@@ -150,6 +150,30 @@ Of the 400, `keyword` shows 28 more and none less, `semantic` 26 more and 4 less
 
 The price: answers are up to 230 characters longer on average, and on a store of 11,600 passages the search takes 2 ms more (median; 9 ms for the slowest twentieth).
 
+### Passages for an AI
+
+Not in a release yet. `POST /api/passages` gives up to 20 passages to a program that reads them with its own language model ([Search for AI Agents](Search_for_AI_Agents.md)). The same 795 questions as above, 395 and 400:
+
+| The passage with the answer is in the first | 5 | 10 | 20 |
+|---|---|---|---|
+| 395 questions | 256 | 268 | 287 |
+| 400 questions | 371 | 377 | 387 |
+| 198 of the 395 | 120 | 125 | 134 |
+| The same 198, with one rewrite each by a language model of middle size | 118 | 126 | 141 |
+
+Adding the vectors (283 and 387 in the first 20) or taking at most 3, 5 or 8 passages of a document (276, 279, 286 and 367, 375, 380) did not find more, so the passages are ranked by words alone.
+
+**Remembering.** 397 of the questions, every second one, were confirmed with their passage and remembered, which no real use does so completely. Then all were asked again with `hybrid` search, without a model:
+
+| The answer holds the phrase | n | Before | After |
+|---|---|---|---|
+| Remembered questions, asked again in the same words | 397 | 327 | 387 |
+| The other questions | 398 | 267 | 265 |
+
+The first row shows that it works, not how much it helps: how often people ask again, and in how different words, was not measured. The second row is the price: remembered words shift the weight of words a little for everybody. In the first 20 passages the other questions lost none (317 before and after).
+
+**Not measured:** how often a real model picks the right passage, or rightly says that there is none. The whole way was tried over HTTP with four questions about a law, put in everyday words by the AI assistant that also works on the search: one had its answer in the first 20 passages at once, three after one rewrite, and `/api/search` showed all four after they were remembered, also after a restart.
+
 ## Speed
 
 1,000 made-up documents of about 200 words, `PERSIST_PATH` set, called from Python. Middle value of three runs:

@@ -100,10 +100,14 @@ class LocalSearchMixin:
             counts[uri] = (doc, terms)
         self._bm25_counts[store_name] = counts
         parts: Dict[str, List[Counter]] = defaultdict(list)
-        for uri, (_, terms) in counts.items():
+        asked: Dict[str, str] = defaultdict(str)  # remembered words of each document
+        for uri, (doc, terms) in counts.items():
             if "#" in uri:
                 parts[self._canonical_uri(uri)].append(terms)
+            for word in self._doc_metadata(doc).get("asked", []):
+                asked[self._canonical_uri(uri)] += f" {word}"
         self._bm25_parts[store_name] = parts
+        self._bm25_asked[store_name] = asked
         bm25 = BM25()
         bm25.fit_counts([counts[d.get("uri", "")][1] for d in all_docs])
         self._bm25_indices[store_name] = (bm25, [d.get("uri", "") for d in all_docs])
@@ -645,6 +649,8 @@ class LocalSearchMixin:
             parts.append(" ".join(str(t) for t in tags if str(t).strip()))
         if isinstance(links, list) and links:
             parts.append(" ".join(str(link) for link in links if str(link).strip()))
+        # Words of questions that this passage was confirmed to answer
+        parts.append(" ".join(metadata.get("asked", [])))
         contextual = self._contextual_doc_text(doc, include_context=False)
         if contextual:
             parts.append(contextual)
@@ -731,7 +737,7 @@ class LocalSearchMixin:
 
         main = self._build_snippet(content, query, width) or textwrap.shorten(
             " ".join(content.replace("\n", " ").split()),
-            width=180,
+            width=width,
             placeholder="...",
         )
         context_snippet = ""
@@ -798,6 +804,7 @@ class LocalSearchMixin:
         found = set(terms).union(*self._bm25_parts[store_name].get(uri, ()))
         doc = self._get_doc_by_uri(store_name, uri) or {}
         text = f"{self._doc_title(doc)} {self._doc_content(doc)}"
+        text += self._bm25_asked[store_name].get(uri, "")
         searched = BM25.count_terms(refined)
         result["missing_words"] = missing_words(query, searched, found, text)
         return result

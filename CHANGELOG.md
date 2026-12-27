@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Korean sound ([details and limits](docs/wiki/Hybrid_Search.md#other-scripts)). The table
   is derived from Unicode CLDR; its license stands in `engine/hanja.txt`.
 - **Accents do not matter**: "cafe" finds "café" and the other way round.
+- **Search for an AI that brings its own model** (Claude Code, Codex, a local model):
+  `POST /api/passages` gives up to 20 passages to read and takes other wordings of the
+  question; `POST /api/passages/confirm` checks that a quote stands in its passage, and
+  can remember the question there, so that later searches find the passage without a
+  model. In Python `find_passages()` and `confirm_passage()`. With instructions to copy
+  for the model ([Search_for_AI_Agents.md](docs/wiki/Search_for_AI_Agents.md)).
 
 ### Fixed
 
@@ -24,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   there as "caf". Nothing needs to be uploaded again: the index is built at the start,
   and the stored vectors are the same.
 - Korean and accented file names from macOS are found: their letters come in parts.
+- An answer whose passage has no word of the question is as long as the others, no longer
+  cut at 180 characters.
 
 ### Changed
 
