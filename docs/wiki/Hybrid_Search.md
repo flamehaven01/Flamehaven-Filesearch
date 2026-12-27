@@ -10,7 +10,7 @@ Hybrid search fuses two complementary retrieval signals into one:
 
 | Signal | Source | Strengths |
 |---|---|---|
-| **BM25** | `engine/hybrid_search.py` | Exact term match, Korean+English, fast |
+| **BM25** | `engine/hybrid_search.py` | Exact term match, all scripts, fast |
 | **Semantic** | ChronosGrid (DSP v3.0) | Similar spelling: typos, word forms, compounds. No synonyms, no translation |
 
 The fused ranked list is resolved to document dicts via stable URI lookup.
@@ -53,8 +53,8 @@ results = bm25.search("document text", top_k=5)
 # [{"id": 0, "score": 1.23}, ...]
 ```
 
-**Tokenizer:** `re.findall(r"[a-z0-9]+|[\uac00-\ud7a3]+", text.lower())`.
-Then the forms of a word are reduced to one, in documents and in questions alike:
+**Tokenizer:** `split_words()`: runs of letters and digits of one script, in small
+letters and without accents (see [Other scripts](#other-scripts)). Then the forms of a word are reduced to one, in documents and in questions alike:
 - English endings: "change", "changes", "changed" and "changing" match each other
 - Korean particles and sentence endings are left out
 
@@ -66,9 +66,30 @@ counts 1/√n.
 These are fixed rules without a dictionary. Irregular forms ("went") and other words
 for the same thing ("CFO" for "chief financial officer") are not matched.
 
-What is a word:
-- ASCII alphanumerics: English, numbers
-- `\uac00-\ud7a3`: Korean Hangul syllable block (AC00–D7A3)
+### Other scripts
+
+`engine/letters.py` has the rules, the same for documents and questions:
+
+- **Chinese characters** are read by their Korean sound: `獨立宣言書` is `독립선언서`, `歷史`
+  is `역사`, `比率` is `비율`. Then they are looked up in pairs like Korean words.
+- **Japanese kana** and characters without a Korean sound, such as the simplified `签` and
+  `订`, are looked up in pairs as they are.
+- **Accents** of Latin and Greek letters are left out: "café" is "cafe". Those of
+  Cyrillic letters stay, except that `ё` is `е`.
+- Raised digits, mostly footnotes, separate words.
+
+Limits:
+
+- Each character has one sound. `樂` can be 악, 낙 or 요 in Korean, only one of them is found.
+- Words that sound the same in Korean are the same word, as they are in Hangul.
+- Chinese, Japanese and Korean forms of a character (`国`, `國`) match only where the
+  table lists both.
+- Only keyword search and the keyword half of `hybrid` read characters by their sound.
+  The vectors of `semantic` compare spelling: use `hybrid` for such documents.
+- Endings are known for English and Korean only. Thai has no spaces between words, so
+  only whole phrases are found there.
+- `search_confidence` is too low for long Chinese, Japanese and Thai questions: without
+  spaces a whole phrase counts as one word.
 
 **Index lifecycle:**
 - Built lazily on first hybrid search after any upload

@@ -15,7 +15,8 @@ import re
 import statistics
 from typing import Container, Counter, Dict, Iterable, List, Tuple
 
-from .hybrid_search import BM25, _pairs
+from .hybrid_search import BM25, _pairs, unspaced
+from .letters import SIGNS, plain
 
 # -- Tuning constants --
 _THETA_PASS: float = 0.75  # confidence above this -> PASS
@@ -85,14 +86,17 @@ def missing_words(
     corrected do not count. `found` are the terms of the document, `text` is its text.
     """
     missing: Dict[str, str] = {}
-    unspaced = ""
+    joined = ""
     for word in re.findall(r"\w+", question):
         stems = [s for s in BM25.stems(word) if s not in _QUESTION_WORDS]
         if not stems or any(t not in searched for s in stems for t in _pairs(s)):
             continue
-        if stems[0] >= "\uac00":  # Korean words are written together or apart
-            unspaced = unspaced or "".join(text.split())
-            if stems[0] in unspaced:
+        if SIGNS.search(word):  # where its words end is not known
+            if any(t in found for s in stems for t in _pairs(s)):
+                continue
+        elif unspaced(stems[0]):  # Korean words are written together or apart
+            joined = joined or plain("".join(text.split()))
+            if stems[0] in joined:
                 continue
         elif any(s in found for s in stems):
             continue

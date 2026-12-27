@@ -1,7 +1,7 @@
 include README.md
 include requirements.txt
 include pyproject.toml
-recursive-include flamehaven_filesearch *.py py.typed
+recursive-include flamehaven_filesearch *.py py.typed hanja.txt
 recursive-include frontend/dashboard *
 recursive-exclude tests *
 recursive-exclude examples *

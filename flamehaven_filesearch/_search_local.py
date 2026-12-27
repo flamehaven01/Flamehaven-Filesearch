@@ -11,8 +11,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, unquote
 
-from .engine.hybrid_search import BM25, _stem, score_fusion
+from .engine.hybrid_search import BM25, _stem, score_fusion, unspaced
 from .engine.lang_processor import COMMON_WORDS
+from .engine.letters import SIGNS, plain
 from .engine.quality_gate import (
     SearchQualityGate,
     SearchMetaLearner,
@@ -31,7 +32,7 @@ _VECTOR_WEIGHT = 0.3
 VECTOR_HITS = 5
 # More of them where they are only one half of the ranking
 VECTOR_HITS_HYBRID = 20
-_LEXICAL_TOKEN_RE = re.compile(r"[a-z0-9\uac00-\ud7a3]+")
+_LEXICAL_TOKEN_RE = re.compile(r"[^\W_]+")
 
 
 def _densest(found: List["re.Match[str]"], width: int) -> Tuple[int, int]:
@@ -209,14 +210,14 @@ class LocalSearchMixin:
     def _query_terms(self, query: str) -> List[str]:
         seen = set()
         out: List[str] = []
-        for term in _LEXICAL_TOKEN_RE.findall((query or "").lower()):
+        for term in _LEXICAL_TOKEN_RE.findall(plain(query or "")):
             if term and term not in seen:
                 seen.add(term)
                 out.append(term)
         return out
 
     def _lexical_token_hits(self, text: str, query_terms: List[str]) -> int:
-        haystack = (text or "").lower()
+        haystack = plain(text or "")
         return sum(1 for term in query_terms if term in haystack)
 
     def _match_phrase_prefix_score(self, text: str, query_terms: List[str]) -> float:
@@ -310,7 +311,7 @@ class LocalSearchMixin:
         names = [self._doc_title(doc), self._doc_uri_path(doc)]
         if isinstance(aliases, list):
             names.extend(str(alias) for alias in aliases)
-        return " ".join(names).lower()
+        return plain(" ".join(names))
 
     def _title_match_score(self, doc: Dict[str, Any], query: str) -> float:
         query_text = (query or "").strip().lower()
@@ -561,8 +562,8 @@ class LocalSearchMixin:
         scored: List[Tuple[float, Dict[str, Any]]] = []
         query_terms = self._query_terms(query)
         for doc in docs:
-            names = " ".join([self._names_text(doc), *self._doc_headings(doc)]).lower()
-            start = self._doc_content(doc)[:2000].lower()
+            names = plain(" ".join([self._names_text(doc), *self._doc_headings(doc)]))
+            start = plain(self._doc_content(doc)[:2000])
             if not any(term in names for term in query_terms) and not all(
                 term in start for term in query_terms
             ):
@@ -1135,16 +1136,19 @@ class LocalSearchMixin:
         That is where the full query stands, else where most of its words (longer
         than 3 letters, or 1 in Korean) stand close together.
         """
-        haystack = content.lower()
-        needle = query.lower()
+        haystack = plain(content)
+        needle = plain(query)
         first = haystack.find(needle) if needle else -1
         last = first + len(needle)
         if first == -1:
             words = [
                 word
                 for word in self._query_terms(query)
-                if len(word) > (1 if word >= "\uac00" else 3)
+                if len(word) > (1 if unspaced(word) else 3)
             ]
+            # Chinese and Japanese have no spaces: a part of the question is enough
+            for signs in map(plain, SIGNS.findall(query)):
+                words += [signs[i : i + 2] for i in range(len(signs) - 1)]
             # The stem also finds other forms of the word
             stems = [(_stem(word), word) for word in words]
             parts = {stem if word.startswith(stem) else word for stem, word in stems}
@@ -1177,7 +1181,7 @@ class LocalSearchMixin:
         whole = self._get_doc_by_uri(store_name, uri) or doc
         text = self._doc_content(whole)
         # The title stands in the file name or on the first lines
-        names = f"{self._doc_title(whole)} {text[:600]}".lower()
+        names = plain(f"{self._doc_title(whole)} {text[:600]}")
         rest = self._query_terms(without_section_words(query))
         if any(_stem(w) not in names for w in rest if w not in COMMON_WORDS):
             return ""
@@ -1192,7 +1196,31 @@ class LocalSearchMixin:
         section = self._asked_section(store_name, docs[0], query) if docs else ""
         if section:
             excerpts[0] = textwrap.shorten(section, width=800, placeholder="...")
+        elif docs:
+            # The first document often has the answer in another passage
+            other = self._further_passage(store_name, docs, query)
+            if other:
+                excerpts.insert(1, self._build_semantic_excerpt(other, query))
+                del excerpts[5:]
         return "\n\n".join(excerpt for excerpt in excerpts if excerpt)
+
+    def _further_passage(
+        self, store_name: str, docs: List[Dict[str, Any]], query: str
+    ) -> Optional[Dict[str, Any]]:
+        """The next best passage, by words, of the first document: one not quoted."""
+        self._refresh_bm25(store_name)
+        index, uris = self._bm25_indices[store_name]
+        first = self._canonical_uri(str(docs[0].get("uri") or ""))
+        if not self._bm25_parts[store_name].get(first):
+            return None  # a short document has no passages
+        prefix = first + "#"
+        quoted = {self._doc_content(doc) for doc in docs[:5]}
+        own = [i for i, uri in enumerate(uris) if uri.startswith(prefix)]
+        for i in index.ranked(query, own):
+            passage = self._get_doc_by_uri(store_name, uris[i])
+            if passage and self._doc_content(passage) not in quoted:
+                return passage
+        return None
 
     def _build_rag_prompt(self, query: str, docs: List[Dict[str, Any]]) -> str:
         """Build a context-grounded RAG prompt."""

@@ -312,6 +312,8 @@ Measured on one Windows PC with 8 processors, with the built-in vectors and with
 | Add a small file to 214 real documents | 2,349 ms (v1.7.0) | 43 ms |
 | Attacks stopped, of 28 | 0 | 28 |
 
+**The search matches words.** On 15 kinds of text (116 documents, 395 questions), v1.9.0 `hybrid` showed the right passage for 89% of the questions asked in the words of the document, 28% of those in other words, and 20% of those about a meaning the text does not state ([details](docs/wiki/Benchmarks.md#fifteen-kinds-of-text)).
+
 How it was measured, what does not work well, and how to repeat it: [Benchmarks](docs/wiki/Benchmarks.md).
 
 ---

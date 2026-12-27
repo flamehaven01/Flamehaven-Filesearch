@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Added
+
+- **A Korean question finds the word in Chinese characters**, and the other way round:
+  "독립선언서" finds `獨立宣言書`. Keyword search reads 7,559 Chinese characters by their
+  Korean sound ([details and limits](docs/wiki/Hybrid_Search.md#other-scripts)). The table
+  is derived from Unicode CLDR; its license stands in `engine/hanja.txt`.
+- **Accents do not matter**: "cafe" finds "café" and the other way round.
+
+### Fixed
+
+- **Keyword search left out all letters but a-z, digits and Hangul.** Chinese, Japanese,
+  Cyrillic, Greek, Arabic, Hindi and other words were not in its index, and "café" was
+  there as "caf". Nothing needs to be uploaded again: the index is built at the start,
+  and the stored vectors are the same.
+- Korean and accented file names from macOS are found: their letters come in parts.
+
+### Changed
+
+- **The answer without a language model quotes a second passage of the first document**,
+  the next best by words; the fifth document's passage gives way, `sources` stay the same.
+  On 400 questions about long articles the answer holds the phrase asked for in 86% /
+  82% / 88% of cases (`keyword` / `semantic` / `hybrid`), in v1.9.0 in 79% / 76% / 85%
+  ([how it was measured](docs/wiki/Benchmarks.md#a-second-passage-of-the-first-document)).
+
+---
+
 ## [1.9.0] - 2026-12-27
 
 `semantic` search finds the right document far more often, a large store is searched

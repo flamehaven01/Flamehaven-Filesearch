@@ -6,12 +6,25 @@ Document IDs are string URIs, so that both rankings can be fused.
 import heapq
 import math
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from functools import lru_cache
 from typing import Any, Dict, List, Tuple
 
+from .letters import HAN, plain
 
-_WORD = re.compile(r"[a-z0-9]+|[\uac00-\ud7a3]+")
+# Marks inside the words of Hindi, Thai, Arabic and other scripts
+_MARKS = "".join(
+    c for c in map(chr, range(0x483, 0x1C00)) if unicodedata.category(c)[0] == "M"
+)
+# Accents and parts of syllables on their own, as in the file names of macOS
+_APART = re.compile("[\u0300-\u036f\u1100-\u11ff\u3099\u309a]")
+_LATIN, _KOREAN = "a-z0-9\u00df-\u024f", f"\uac00-\ud7a3{HAN}"
+_HIRAGANA, _KATAKANA = "\u3041-\u309f", "\u30a1-\u30fa\u30fc-\u30ff"
+_WORD = re.compile(
+    f"[{_LATIN}]+|[{_KOREAN}]+|[{_HIRAGANA}]+|[{_KATAKANA}]+"
+    f"|(?:[^\\W_{_LATIN}{_KOREAN}{_HIRAGANA}{_KATAKANA}]|[{_MARKS}])+"
+)
 
 # Korean particles, attached to the word before them: longer ones, one syllable
 # ones, and those of the latter that rarely end a word of two syllables
@@ -94,6 +107,18 @@ def _english_stem(word: str) -> str:
     return word[:-1] if word.endswith("e") and len(word) > 4 else word
 
 
+def split_words(text: str) -> List[str]:
+    """The words of a text in the letters by which they are compared."""
+    if _APART.search(text):
+        text = unicodedata.normalize("NFC", text)
+    return _WORD.findall(plain(text))
+
+
+def unspaced(word: str) -> bool:
+    """Whether it is Korean, Chinese or Japanese: words are written together there."""
+    return word >= "\uac00" or "\u3005" <= word[:1] <= "\u9fff"
+
+
 @lru_cache(maxsize=65536)
 def _stem(word: str) -> str:
     """What questions and documents are compared by; empty for a mere particle."""
@@ -106,12 +131,13 @@ def _stem(word: str) -> str:
 
 def _pairs(word: str) -> List[str]:
     """
-    What is looked up for a stem: a Korean one in overlapping pairs of syllables.
+    What is looked up for a stem: a Korean one in overlapping pairs of syllables,
+    a Chinese or Japanese one in pairs of signs.
 
     Korean nouns are written together or apart as the writer likes. Pairs find
     "refund period" in "refundperiod" and the other way round, without a dictionary.
     """
-    if word < "\uac00" or len(word) < 3:
+    if not unspaced(word) or len(word) < 3:
         return [word] if word else []
     return [word[i : i + 2] for i in range(len(word) - 1)]
 
@@ -119,7 +145,7 @@ def _pairs(word: str) -> List[str]:
 @lru_cache(maxsize=65536)
 def index_terms(word: str) -> Tuple[str, ...]:
     """The index terms of a word. Nothing but particles and endings is left out."""
-    if word >= "\uac00":
+    if unspaced(word):
         return tuple(_pairs(_without_particle(_without_ending(word))))
     return (_stem(word),)
 
@@ -127,7 +153,7 @@ def index_terms(word: str) -> Tuple[str, ...]:
 class BM25:
     """
     BM25 probabilistic ranking (k1=1.5, b=0.75).
-    Supports Korean + English tokenization.
+    Words of all scripts; other forms of a word are known in Korean and English.
     """
 
     def __init__(self, k1: float = 1.5, b: float = 0.75):
@@ -143,14 +169,12 @@ class BM25:
 
     @staticmethod
     def _tokenize(text: str) -> List[str]:
-        words = _WORD.findall(text.lower())
-        return [term for word in words for term in index_terms(word)]
+        return [term for word in split_words(text) for term in index_terms(word)]
 
     @staticmethod
     def stems(text: str) -> List[str]:
         """The words of a question, each in the form that other forms start with."""
-        words = _WORD.findall(text.lower())
-        return [stem for stem in map(_stem, words) if stem]
+        return [stem for stem in map(_stem, split_words(text)) if stem]
 
     @classmethod
     def count_terms(cls, text: str) -> Counter:
@@ -184,18 +208,24 @@ class BM25:
         of them do, 0 for a mere particle. The part of BM25 that vectors lack.
         """
         most = math.log(2 * self.corpus_size + 2)  # the idf of a word nobody uses
-        idfs = [self.idf.get(term, most) for term in index_terms(word)]
+        idfs = [self.idf.get(term, most) for term in self._tokenize(word)]
         return sum(idfs) / (len(idfs) * most) if idfs else 0.0
 
     def score(self, query: str, doc_id: int) -> float:
         return self._score_terms(self._weights(query), doc_id)
+
+    def ranked(self, query: str, doc_ids: List[int]) -> List[int]:
+        """Those of doc_ids that have a word of the query, the best first."""
+        terms = self._weights(query)
+        scores = [(-self._score_terms(terms, i), i) for i in doc_ids]
+        return [i for score, i in sorted(scores) if score < 0]
 
     @staticmethod
     def _weights(query: str) -> Dict[str, float]:
         """The terms of a question. The n pairs of a long word count 1/sqrt(n) each,
         or a long verb would outweigh the short nouns that matter."""
         weights: Dict[str, float] = defaultdict(float)
-        for word in _WORD.findall(query.lower()):
+        for word in split_words(query):
             terms = index_terms(word)
             for term in terms:
                 weights[term] += len(terms) ** -0.5

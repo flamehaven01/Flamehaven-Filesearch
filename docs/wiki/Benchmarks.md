@@ -94,6 +94,62 @@ Counted is whether the answer shows text of that section.
 "Without" is the code just before this was added. The papers are private, so this
 is not in `benchmarks/`.
 
+## Fifteen kinds of text
+
+Is the passage with the answer in what you get back, without a language model? Measured on 2026-12-27 with 116 English and Korean documents and 395 questions that were fixed before the first search (lines of the kind `genres` in the record). The documents and questions are not part of this repository, so these numbers cannot be repeated from outside.
+
+"Shown" means that the answer holds a given phrase of the document, "first" that the right document is first:
+
+| Questions | n | v1.9.0 `hybrid` shown / first | `keyword` | `semantic` | v1.8.0 `hybrid` | v1.8.0 `semantic` |
+|---|---|---|---|---|---|---|
+| In the words of the document | 167 | 89% / 93% | 81% / 93% | 73% / 80% | 87% / 90% | 32% / 38% |
+| In other words | 109 | 28% / 35% | 30% / 36% | 16% / 25% | 28% / 37% | 3% / 9% |
+| About a meaning that the text does not state | 71 | 20% / 35% | 18% / 34% | 14% / 20% | 15% / 32% | 0% / 10% |
+| Written by other people, on wiki and news articles | 48 | 92% / 94% | 92% / 92% | 81% / 79% | 92% / 92% | 33% / 29% |
+| All | 395 | 60% / 67% | 57% / 66% | 48% / 54% | 59% / 65% | 18% / 24% |
+
+**The search matches words.** Ask in the words of the document and it usually finds the passage; ask what a poem or a story means and it mostly does not. The built-in vectors are hashes of words and parts of words and do not know meaning.
+
+Against v1.8.0, `semantic` is much better (124 more questions shown, 8 fewer). With `hybrid` and `keyword` there is no difference beyond chance (8 more, 4 fewer).
+
+**The right document, the wrong passage** happens too: in 48 questions `hybrid` had the right document first and did not show the phrase. In 47 of them it chose another passage of that document; the right one was second or third by words in 25.
+
+v1.9.0 `hybrid` by kind of text:
+
+| Kind | n | shown / first | Kind | n | shown / first |
+|---|---|---|---|---|---|
+| Wiki articles | 36 | 89% / 89% | Novels | 24 | 58% / 71% |
+| News | 36 | 86% / 81% | Manuals | 24 | 54% / 79% |
+| Editorials | 30 | 67% / 70% | Scripture | 24 | 50% / 54% |
+| Reports | 24 | 58% / 71% | Code documentation | 24 | 50% / 50% |
+| Law | 24 | 58% / 58% | Poems | 29 | 48% / 45% |
+| Mathematics | 24 | 58% / 83% | Papers | 24 | 46% / 71% |
+| Theory books | 24 | 58% / 67% | Essays | 24 | 46% / 50% |
+| | | | Chat logs | 24 | 42% / 50% |
+
+Read the table with care:
+
+- About 24 questions per kind: each share can be 20 points higher or lower by chance. It shows weak spots, not a ranking.
+- Except for the 48, the questions were written by the AI assistant that also works on the search, after reading the passages.
+- The 48 are short questions about facts in short articles, so their high numbers do not carry over to long documents.
+
+### A second passage of the first document
+
+Not in a release yet. Since the passage was the problem so often, the answer now quotes one more passage of the first document, the next best by words, in second place. The passage of the fifth document gives way; it stays in `sources`. Short documents and questions about a section of a paper are answered as before.
+
+How often the answer holds the phrase, `keyword` / `semantic` / `hybrid`:
+
+| Questions | v1.9.0 | With the second passage |
+|---|---|---|
+| 400 new ones, fixed before the change: written by people about 40 long English and Korean articles | 79% / 76% / 85% | 86% / 82% / 88% |
+| The 395 above, used to choose among nine ways of doing it | 57% / 48% / 60% | 61% / 52% / 61% |
+| 96 about 216 research papers | 79% / 75% / 80% | 80% / 82% / 83% |
+| 38 more about the same papers | 84% / 82% / 87% | 84% / 84% / 84% |
+
+Of the 400, `keyword` shows 28 more and none less, `semantic` 26 more and 4 less, `hybrid` 13 more and 1 less. In the last row `hybrid` shows one question less: its phrase had stood in the passage of a paper outside the first three. Which document comes first does not change.
+
+The price: answers are up to 230 characters longer on average, and on a store of 11,600 passages the search takes 2 ms more (median; 9 ms for the slowest twentieth).
+
 ## Speed
 
 1,000 made-up documents of about 200 words, `PERSIST_PATH` set, called from Python. Middle value of three runs:

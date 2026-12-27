@@ -96,8 +96,8 @@ The active provider and model are exposed at `/health` as `llm_provider` and
 
 ```
 BM25 (k1=1.5, b=0.75)
-  tokenizer: re.findall(r"[a-z0-9\uac00-\ud7a3]+", text.lower())
-  Korean Hangul syllable range: \uac00-\ud7a3
+  tokenizer: split_words(): words of all scripts, without accents,
+             Chinese characters by their Korean sound (letters.py)
   Lazy index per store — rebuilt only after uploads (_bm25_dirty flag)
   Corpus: main docs + chunk atoms (full 2-level coverage)
 
@@ -218,6 +218,7 @@ engine/
   context_extractor.py — RAG chunk context window extractor
   text_chunker.py      — Structure-aware + token-aware RAG chunker (stdlib only)
   hybrid_search.py     — BM25 + fusion with the vector ranking
+  letters.py           — Letters by which words are compared; table: hanja.txt
   sections.py          — Sections of papers: abstract, conclusion, ...
   knowledge_atom.py    — Chunk-level atom indexing with fragment URIs
   embedding_generator.py   — DSP v3.0 vectorizer

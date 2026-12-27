@@ -161,6 +161,7 @@ packages = ["flamehaven_filesearch", "flamehaven_filesearch.engine", "flamehaven
 
 [tool.setuptools.package-data]
 flamehaven_filesearch = ["py.typed"]
+"flamehaven_filesearch.engine" = ["hanja.txt"]
 "flamehaven_filesearch._dashboard" = ["**/*"]
 
 [tool.ruff.lint]

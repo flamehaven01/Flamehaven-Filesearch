@@ -127,7 +127,9 @@ values can be compared. Not present in answers of Gemini's own file search.
   `confidence_method` is then `vector_similarity`, otherwise `word_coverage`
 
 `answer` without a language model: the best passage of the first source (up to 800
-characters) and the best 300 characters of up to four more, each after an empty line.
+characters) and up to four more of 300 characters, each after an empty line. The second
+one is the next best passage of the first source, if it has another one with words of
+the question (since the release after v1.9.0); the others come from the next sources.
 
 `answer` has no images, and no links to addresses that stand neither in the documents nor
 in the question; an unknown bare address is replaced by `[link removed]`.

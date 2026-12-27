@@ -368,6 +368,33 @@ class TestPassageWithTheAnswer:
             content, "\uc6d4\ud504\ub78c\uc758"
         )
 
+    def test_another_passage_of_the_first_document(self, searcher, tmp_path):
+        def filler(word):
+            return " ".join(f"{word}{n} stays quiet." for n in range(150))
+
+        long = "\n\n".join(
+            [
+                "The pump stops when the seal is dry.",
+                filler("alpha"),
+                "A dry seal also makes the pump loud.",
+                filler("beta"),
+            ]
+        )
+        texts = {"long.txt": long}
+        for n in range(5):
+            texts[f"other{n}.txt"] = (
+                f"Note {n}: the harbour crew brought a spare pump with ropes, lamps, "
+                "paint, maps, blankets and ninety crates of biscuits."
+            )
+        for name, text in texts.items():
+            (tmp_path / name).write_text(text, encoding="utf-8")
+            searcher.upload_file(str(tmp_path / name))
+        for mode in ("keyword", "hybrid", "semantic"):
+            answer = searcher.search("dry pump seal", search_mode=mode)["answer"]
+            assert "seal is dry" in answer, mode
+            assert "also makes the pump loud" in answer, mode
+            assert len(answer.split("\n\n")) <= 5, mode
+
     def test_first_document_is_quoted_in_full(self, searcher, tmp_path):
         first = "The detector ran at 4 kelvin. " + "It took data for weeks. " * 25
         second = "A detector is described. " + "Nothing else is said here. " * 60
