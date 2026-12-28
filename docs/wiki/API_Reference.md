@@ -129,7 +129,7 @@ values can be compared. Not present in answers of Gemini's own file search.
 `answer` without a language model: the best passage of the first source (up to 800
 characters) and up to four more of 300 characters, each after an empty line. The second
 one is the next best passage of the first source, if it has another one with words of
-the question (since the release after v1.9.0); the others come from the next sources.
+the question (since v1.10.0); the others come from the next sources.
 
 `answer` has no images, and no links to addresses that stand neither in the documents nor
 in the question; an unknown bare address is replaced by `[link removed]`. Access keys of
@@ -358,7 +358,7 @@ engine could not start.
 ```json
 {
   "status": "healthy",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "uptime_seconds": 3600.0,
   "uptime_formatted": "1h 0m 0s",
   "uptime": "1h 0m 0s",

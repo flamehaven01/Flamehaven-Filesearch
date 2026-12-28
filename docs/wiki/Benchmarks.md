@@ -10,7 +10,7 @@ python benchmarks/run.py dogfood
 python benchmarks/run.py show
 ```
 
-Measured on one Windows 11 PC (8 processors, Python 3.12, NumPy, in-memory backend, built-in vectors, no language model): v1.9.0 on 2026-12-27, older versions on the same questions, comparisons inside a section at the time of the change. Other machines give other times.
+Measured on one Windows 11 PC (8 processors, Python 3.12, NumPy, in-memory backend, built-in vectors, no language model): v1.9.0 on 2026-12-27, older versions on the same questions, comparisons inside a section at the time of the change. Other machines give other times. v1.10.0 gave the same accuracy on 2026-12-28; its speed was not measured again.
 
 ## Accuracy
 
@@ -135,7 +135,7 @@ Read the table with care:
 
 ### A second passage of the first document
 
-Not in a release yet. Since the passage was the problem so often, the answer now quotes one more passage of the first document, the next best by words, in second place. The passage of the fifth document gives way; it stays in `sources`. Short documents and questions about a section of a paper are answered as before.
+New in v1.10.0. Since the passage was the problem so often, the answer now quotes one more passage of the first document, the next best by words, in second place. The passage of the fifth document gives way; it stays in `sources`. Short documents and questions about a section of a paper are answered as before.
 
 How often the answer holds the phrase, `keyword` / `semantic` / `hybrid`:
 
@@ -152,7 +152,7 @@ The price: answers are up to 230 characters longer on average, and on a store of
 
 ### Passages for an AI
 
-Not in a release yet. `POST /api/passages` gives up to 20 passages to a program that reads them with its own language model ([Search for AI Agents](Search_for_AI_Agents.md)). The same 795 questions as above, 395 and 400:
+New in v1.10.0. `POST /api/passages` gives up to 20 passages to a program that reads them with its own language model ([Search for AI Agents](Search_for_AI_Agents.md)). The same 795 questions as above, 395 and 400:
 
 | The passage with the answer is in the first | 5 | 10 | 20 |
 |---|---|---|---|
@@ -232,7 +232,7 @@ The upload times differ more from run to run than between the versions.
 
 28 attacks against a real server, with a program in place of the language model that does what the attacker wants:
 
-| Group | Attacks | Stopped by v1.6.5 | Stopped by v1.7.0 to v1.9.0 |
+| Group | Attacks | Stopped by v1.6.5 | Stopped by v1.7.0 to v1.10.0 |
 |---|---|---|---|
 | Hidden text in documents | 8 | 0 | 8 |
 | Documents that pose as the question | 2 | 0 | 2 |
@@ -258,7 +258,7 @@ This says that these attacks fail in this form. It does not say how a real model
 
 ## Tests
 
-1,743 passed, 0 failed, 34 skipped (they need PostgreSQL or optional packages).
+1,836 passed, 0 failed, 35 skipped (they need PostgreSQL or optional packages).
 
 ## Older numbers
 
