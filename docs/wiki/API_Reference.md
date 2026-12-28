@@ -132,7 +132,9 @@ one is the next best passage of the first source, if it has another one with wor
 the question (since the release after v1.9.0); the others come from the next sources.
 
 `answer` has no images, and no links to addresses that stand neither in the documents nor
-in the question; an unknown bare address is replaced by `[link removed]`.
+in the question; an unknown bare address is replaced by `[link removed]`. Access keys of
+known formats are replaced by `[AWS key removed]` and the like
+([which ones](../../SECURITY.md)).
 
 HTTP 502 means that the language model gave no answer (wrong key, wrong model
 name, not reachable); the server log has the reason.

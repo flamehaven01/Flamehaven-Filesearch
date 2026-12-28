@@ -21,7 +21,7 @@ from .engine.quality_gate import (
     word_coverage,
 )
 from .engine.sections import asked_section, section_text, without_section_words
-from .guard import AnswerFilter, build_prompt
+from .guard import AnswerFilter, build_prompt, hide_keys
 
 logger = logging.getLogger(__name__)
 _PROMPT_CHARS_PER_DOC = 1200
@@ -702,6 +702,34 @@ class LocalSearchMixin:
         ranked.sort(key=lambda x: x["score"], reverse=True)
         return self._cluster_ranked_entries(store_name, ranked, max_per_cluster=2)
 
+    def _without_keys(self, store_name: str, doc: Dict[str, Any]) -> Dict[str, Any]:
+        """The document or passage as it may leave the server: without access keys."""
+        uri = self._canonical_uri(str(doc.get("uri") or ""))
+        whole = (self._get_doc_by_uri(store_name, uri) or doc).get("content") or ""
+        content = doc.get("content") or ""
+        shown = {
+            **doc,
+            "content": hide_keys(content, "" if content is whole else whole),
+        }
+        metadata = self._doc_metadata(doc)
+        texts = {k: metadata[k] for k in ("context", "vision_text") if metadata.get(k)}
+        if texts:
+            texts = {k: hide_keys(str(text), whole) for k, text in texts.items()}
+            shown["metadata"] = {**metadata, **texts}
+        return shown
+
+    def _hits_without_keys(self, store_name: str, hits: List) -> List:
+        """The vector hits of an answer; those of notes and pictures have text."""
+        return [
+            (
+                self._without_keys(
+                    store_name, {"uri": essence.get("uri"), "metadata": essence}
+                )["metadata"],
+                score,
+            )
+            for essence, score in hits
+        ]
+
     def _contextual_doc_text(
         self,
         doc: Dict[str, Any],
@@ -855,6 +883,7 @@ class LocalSearchMixin:
         vector_backend: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Keyword / hybrid / semantic local fallback search."""
+        semantic_results = self._hits_without_keys(store_name, semantic_results or [])
         docs = (
             self._metadata_store.get_docs(store_name)
             if self._metadata_store
@@ -1197,16 +1226,20 @@ class LocalSearchMixin:
     def _quote(self, store_name: str, docs: List[Dict[str, Any]], query: str) -> str:
         """The answer without a language model: the first passage and parts of more."""
         excerpts = [
-            self._build_semantic_excerpt(doc, query, width=300 if rank else 800)
+            self._build_semantic_excerpt(
+                self._without_keys(store_name, doc), query, width=300 if rank else 800
+            )
             for rank, doc in enumerate(docs[:5])
         ]
         section = self._asked_section(store_name, docs[0], query) if docs else ""
         if section:
+            section = hide_keys(section)
             excerpts[0] = textwrap.shorten(section, width=800, placeholder="...")
         elif docs:
             # The first document often has the answer in another passage
             other = self._further_passage(store_name, docs, query)
             if other:
+                other = self._without_keys(store_name, other)
                 excerpts.insert(1, self._build_semantic_excerpt(other, query))
                 del excerpts[5:]
         return "\n\n".join(excerpt for excerpt in excerpts if excerpt)
@@ -1326,6 +1359,7 @@ class LocalSearchMixin:
             passage = self._best_passage(store_name, doc, refined)
             if passage not in passages:
                 passages.append(passage)
+        passages = [self._without_keys(store_name, p) for p in passages]
         return passages, search_confidence, bool(exact_note)
 
     def _provider_search(

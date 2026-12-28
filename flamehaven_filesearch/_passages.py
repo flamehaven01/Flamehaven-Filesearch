@@ -93,7 +93,7 @@ class PassageMixin:
 
     def _passage_text(self, store_name: str, passage: Dict[str, Any]) -> str:
         """The passage with its first and last sentence complete, without access keys."""
-        text = passage.get("content") or ""
+        text, document = passage.get("content") or "", ""
         whole = self._get_doc_by_uri(store_name, self._canonical_uri(passage["uri"]))
         if whole and whole is not passage:
             document = whole.get("content") or ""
@@ -103,7 +103,7 @@ class PassageMixin:
             if start >= 0:
                 start, end = _whole_sentences(document, start, start + len(text))
                 text = document[start:end]
-        return hide_keys(text.strip())
+        return hide_keys(text.strip(), document)
 
     def _shown(self, store_name: str, passage: Dict[str, Any]) -> Dict[str, Any]:
         """A passage as the caller gets it."""

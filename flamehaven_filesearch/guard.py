@@ -19,6 +19,7 @@ import html
 import re
 import secrets
 import zipfile
+from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Iterator, List, Optional, Set, Tuple
 
@@ -108,19 +109,77 @@ _KEYS = [
     ("Google key", _BEFORE + r"AIza[0-9A-Za-z_-]{35}"),
     ("Slack token", _BEFORE + r"xox[abeoprs]-[0-9A-Za-z-]{10,}"),
     # OpenAI, Anthropic, Stripe, this server; ordinary words have no digits
-    ("access key", _BEFORE + r"sk[-_](?=[A-Za-z_-]*[0-9])[A-Za-z0-9_-]{20,}"),
+    ("access key", _BEFORE + r"sk[-_](?=[A-Za-z_-]{0,99}[0-9])[A-Za-z0-9_-]{20,}"),
     (
         "private key",
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----[A-Za-z0-9+/=\s:,-]*?"
-        r"(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+        # up to its end, or to the end of the text if that comes first, or as long as
+        # lines of a key follow; a file on one line has backslashes
+        r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+        r"(?:(?:(?!-----)[\s\S])*-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"
+        r"|(?:(?!-----)[A-Za-z0-9+/=\s:,\\-])*-{0,5}\Z"
+        r"|(?:(?:\s|\\[nr])+[A-Za-z0-9+/=]{40,})+)",
     ),
 ]
 _KEY = re.compile("|".join(f"({pattern})" for _, pattern in _KEYS))
+# How they begin: to look for this first is 30 times as fast in a long document
+_KEY_START = re.compile(
+    r"-----BEGIN |A[KS]IA|gh[pousr]_|github_pat_|AIza|xox[abeoprs]-|sk[-_]"
+)
+_KEY_FRAME = re.compile(r"-----[A-Z ]+-----")
+_KEY_SIGNS = re.compile(r"[A-Za-z0-9+/_-]+")
+# Fewer characters of a key in a row are no help to anybody, and could be a word
+_KEY_PART = 8
 
 
-def hide_keys(text: str) -> str:
-    """Replace access keys of known formats by the name of their kind."""
-    return _KEY.sub(lambda m: f"[{_KEYS[(m.lastindex or 1) - 1][0]} removed]", text)
+def _find_keys(text: str) -> Iterator["re.Match[str]"]:
+    end = 0
+    for start in _KEY_START.finditer(text):
+        key = _KEY.match(text, start.start()) if start.start() >= end else None
+        if key:
+            end = key.end()
+            yield key
+
+
+@lru_cache(maxsize=64)  # an answer can have 20 documents, 1 MB of text takes 15 ms
+def _key_signs(document: str) -> str:
+    """The keys of a document, one per line, each without spaces and line breaks."""
+    keys = []
+    for key in _find_keys(document):
+        signs = _KEY_FRAME.sub(" ", key.group())
+        keys.append("".join(_KEY_SIGNS.findall(signs)))
+    return "\n".join(keys)
+
+
+def hide_keys(text: str, document: str = "") -> str:
+    """
+    Replace access keys of known formats by the name of their kind.
+
+    Args:
+        document: The whole document if the text is a part of it. A key can be cut
+            into several parts, and most of them do not look like a key.
+    """
+    out, done = [], 0
+    for key in _find_keys(text):
+        out += [text[done : key.start()], f"[{_KEYS[key.lastindex - 1][0]} removed]"]
+        done = key.end()
+    text = "".join([*out, text[done:]])
+    keys = _key_signs(document) if text else ""
+    if not keys:
+        return text
+    words = list(_KEY_SIGNS.finditer(text))
+    out, done, i = [], 0, 0
+    while i < len(words):
+        # As many words in a row as stand in a key in this order
+        part, last = "", i
+        while last < len(words) and part + words[last].group() in keys:
+            part += words[last].group()
+            last += 1
+        if len(part) >= _KEY_PART:
+            out += [text[done : words[i].start()], "[part of a key removed]"]
+            done, i = words[last - 1].end(), last
+        else:
+            i += 1
+    return "".join([*out, text[done:]])
 
 
 def build_prompt(question: str, documents: Iterable[Tuple[str, str]]) -> str:

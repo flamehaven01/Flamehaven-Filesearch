@@ -22,7 +22,7 @@ A language model can follow instructions that stand in a document. Four gates st
 |---|---|
 | Files | Refuses binary files that are no supported document, and Office files that unpack to more than `MAX_UNPACKED_SIZE_MB` |
 | Text | Leaves out what a reader of the file cannot see: invisible and direction-changing characters, hidden HTML elements, comments in Markdown, hidden or white text in Word, white, transparent or tiny text in PDF. The log says how many characters were left out |
-| Prompt | Marks where a document begins and ends with a random code that is new for every question, so that a document cannot pose as the question. Access keys of known formats (AWS, GitHub, Google, Slack, `sk-...`, private keys) are replaced before the text goes to the model |
+| Prompt | Marks where a document begins and ends with a random code that is new for every question, so that a document cannot pose as the question. Access keys of known formats (AWS, GitHub, Google, Slack, `sk-...`, private keys) are replaced before the text goes to the model, and also in answers without a model and in passages for an AI. A part of a key is recognized by the whole document; up to 7 characters of it can remain where a passage begins or ends |
 | Answer | Removes images, and links and addresses that stand neither in the documents nor in the question, also while the answer is streamed. Otherwise an answer could send what it knows to another server as part of an address |
 
 ### People with a key
@@ -48,7 +48,7 @@ A language model can follow instructions that stand in a document. Four gates st
 
 - **Instructions that everybody can see.** The marks in the prompt make it harder to persuade a model, not impossible. Studies in which the attacker adapts to the defense break most defenses of this kind ([The Attacker Moves Second](https://arxiv.org/abs/2510.09023)). So this server gives the model no tools, and checks the answer. A document can still lead to a wrong answer. No real model was used in the tests.
 - **Hidden text in other ways**: colors and classes from a style sheet, hidden sheets in Excel, text beside a slide, and PDF files when only `pypdf` is installed.
-- **Access keys in other formats**, passwords and personal data in documents: they are sent to the model provider like all other text. With `LLM_PROVIDER=ollama` nothing leaves your computer.
+- **Access keys in other formats**, passwords and personal data in documents: they are shown and sent to the model provider like all other text. With `LLM_PROVIDER=ollama` nothing leaves your computer.
 - **Gemini's own file search** (`LLM_PROVIDER=gemini`): Google reads the files. Only the check of the answer applies there.
 - **Reading the disk of the server.** Documents are stored unencrypted. `FLAMEHAVEN_ENC_KEY` encrypts only names and permissions of the keys.
 - **Floods from many addresses**: use a proxy or service for that. Limits are counted in the memory of one server. Behind a proxy on another computer all visitors count as one, unless `FORWARDED_ALLOW_IPS` names the proxy.

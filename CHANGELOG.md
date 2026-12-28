@@ -26,6 +26,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   instructions to copy for the model
   ([Search_for_AI_Agents.md](docs/wiki/Search_for_AI_Agents.md)).
 
+### Security
+
+- **Parts of a private key were not hidden.** A PEM key is longer than a passage, and only
+  the passage with its first line was recognized. A question that led to a later passage
+  sent lines of the key to the language model provider, although SECURITY.md said that
+  known keys stay here; this is so in 1.9.0. Now a part of a key is recognized by the whole
+  document. Private keys on one line (`\n`, as in the JSON files of Google Cloud), of PGP and
+  without their last line are hidden too.
+- **Answers without a language model hide access keys as well**, and so does the text beside
+  the hits in `semantic_results`. Until now they showed every key as it stands in the
+  document.
+- Documents are stored and indexed as before; nothing has to be uploaded again. If a store
+  holds a private key and was used with an online model, replace that key.
+
 ### Fixed
 
 - **Keyword search left out all letters but a-z, digits and Hangul.** Chinese, Japanese,

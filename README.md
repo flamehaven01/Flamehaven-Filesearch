@@ -386,7 +386,7 @@ Documents are text from strangers, and a language model may follow what is writt
 
 1. **No programs, no archive bombs.** What an Office file unpacks to is limited.
 2. **No hidden text.** Invisible characters, hidden HTML elements, Markdown comments, white or tiny text in Word and PDF files do not enter the index.
-3. **Documents stay documents.** The prompt marks them with a random code that changes with every question. Access keys of known formats are not sent to the model provider.
+3. **Documents stay documents.** The prompt marks them with a random code that changes with every question. Access keys of known formats are replaced in prompts, answers and passages.
 4. **Answers carry nothing out.** Images are removed, and links to addresses that are not in your documents.
 
 Around it: API keys for single stores, a stop after 20 wrong keys per minute, size limits before a body is read, security headers, a log with request numbers.

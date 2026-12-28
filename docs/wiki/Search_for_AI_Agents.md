@@ -92,7 +92,8 @@ curl -X POST http://localhost:8000/api/passages \
   up to 300 characters longer on each side, so that its first and last sentence are
   complete. Where no sentence ends that near, it begins and ends with a whole word.
 - `id` belongs to this text at this place. When the document changes, it is gone.
-- Access keys of known formats are replaced, as in prompts for a language model.
+- Access keys of known formats are replaced by `[AWS key removed]` and the like, a piece
+  of a longer key by `[part of a key removed]`.
 - The passages are ranked by words (BM25) alone. Adding the vectors, or taking only a few
   passages of each document, did not bring more answers into the 20
   ([Benchmarks.md](Benchmarks.md#passages-for-an-ai)).
