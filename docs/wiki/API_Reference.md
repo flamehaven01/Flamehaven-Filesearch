@@ -163,7 +163,8 @@ Gemini's own file search. Corrected typing errors are in `corrections` instead.
 
 Up to 20 passages (`limit`: 1 to 50) for a program that reads them with its own language
 model. Body: `query`, `store_name`, `rewrites` (up to 5 other wordings of the question),
-`limit`. Permission `search`.
+`limit`, `skip`. One answer has at most 26 kB of passages; `more` says how many are left,
+`skip` gets them. Permission `search`.
 
 ### `POST /api/passages/confirm`
 

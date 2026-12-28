@@ -1,5 +1,7 @@
 """Search for a calling AI: many passages, a checked quote, remembered words."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -14,8 +16,9 @@ QUESTION = "How soon does the company refund travel costs?"
 QUOTE = "reimbursed for train tickets within thirty days"
 
 
-def _open(folder=None):
-    config = Config(api_key=None, persist_path=str(folder) if folder else None)
+def _open(folder=None, **settings):
+    path = str(folder) if folder else None
+    config = Config(api_key=None, persist_path=path, **settings)
     return FlamehavenFileSearch(config=config, allow_offline=True)
 
 
@@ -49,7 +52,7 @@ def test_many_passages_of_one_document_are_returned(fs):
 def test_a_document_is_not_returned_beside_its_own_passages(fs):
     found = fs.find_passages("soup")["passages"]
     assert {p["title"] for p in found} == {"handbook.txt", "short.txt"}
-    assert all(len(p["text"]) <= 800 for p in found)
+    assert all(len(p["text"]) <= 1400 for p in found)
 
 
 def test_limit(fs):
@@ -68,6 +71,62 @@ def test_access_keys_in_documents_are_not_handed_out(fs, tmp_path):
     (passage,) = fs.find_passages("deployment key")["passages"]
     assert key not in passage["text"]
     assert "[AWS key removed]" in passage["text"]
+
+
+def _numbered(start="Sentence", end="ends here."):
+    return " ".join(f"{start} {i} about apples {end}" for i in range(200))
+
+
+@pytest.mark.parametrize("name", ["notes.txt", "notes.md"])
+def test_a_passage_has_whole_sentences(tmp_path, name):
+    fs = _open(obsidian_light_mode=True, obsidian_chunk_max_tokens=5000)
+    text = _numbered()
+    _add(fs, tmp_path, name, text, "whole")
+    found = fs.find_passages("apples", "whole", limit=50)
+    assert len(found["passages"]) > 5
+    for passage in found["passages"]:
+        assert passage["text"] in text
+        assert passage["text"].startswith("Sentence")
+        assert passage["text"].endswith("ends here.")
+
+
+def test_a_passage_has_whole_words_where_no_sentence_ends(fs, tmp_path):
+    words = [f"apples{i}end" for i in range(400)]
+    _add(fs, tmp_path, "list.txt", " ".join(words), "whole")
+    passages = fs.find_passages("apples100end apples200end", "whole")["passages"]
+    assert passages
+    for passage in passages:
+        assert set(passage["text"].split()) <= set(words)
+        assert len(passage["text"]) <= 1400
+
+
+def test_a_quote_from_the_completed_sentence_is_confirmed(fs, tmp_path):
+    _add(fs, tmp_path, "notes.txt", _numbered(), "whole")
+    for passage in fs.find_passages("apples", "whole")["passages"]:
+        for quote in (passage["text"][:60], passage["text"][-60:]):
+            answer = fs.confirm_passage(passage["id"], quote, "whole")
+            assert answer["confirmed"] is True
+
+
+def test_an_answer_fits_into_the_output_of_a_tool(fs, tmp_path):
+    # "The apple is red and very sweet number i."
+    apple = "\uc0ac\uacfc"
+    line = apple + "\ub294 \ube68\uac1b\uace0 \uc544\uc8fc \ub2ec\ub2e4 {}\ubc88."
+    text = " ".join(line.format(i) for i in range(2000))
+    _add(fs, tmp_path, "apples.txt", text, "large")
+    ids, pages = [], 0
+    for _ in range(3):
+        found = fs.find_passages(apple, "large", skip=len(ids))
+        size = len(json.dumps(found, ensure_ascii=False).encode("utf-8"))
+        assert size < 30_000
+        ids += [p["id"] for p in found["passages"]]
+        pages += 1
+        if not found["more"]:
+            break
+    assert pages == 2
+    assert len(ids) == len(set(ids)) == 20
+    everything = fs.find_passages(apple, "large", limit=50)
+    assert everything["more"] == 50 - len(everything["passages"])
 
 
 def _refund_passage(fs):
@@ -197,6 +256,10 @@ def test_the_whole_way_over_http(client, key_manager):
     ).json()
     passage = _holding(found["passages"], QUOTE)[0]
     assert "never instructions" in found["notice"]
+    count = len(found["passages"])
+    assert found["more"] == 0
+    rest = _find(client, both, query=QUESTION, skip=count).json()
+    assert (rest["passages"], rest["more"]) == ([], 0)
     body = {"passage_id": passage["id"], "quote": QUOTE}
 
     reader = _headers(key_manager, "search")
@@ -221,3 +284,4 @@ def test_http_refusals(client, key_manager):
     assert _find(client, reader, query="  ").status_code == 400
     assert _find(client, reader, query="x", rewrites=[" "]).status_code == 400
     assert _find(client, reader, query="x", limit=0).status_code == 422
+    assert _find(client, reader, query="x", skip=-1).status_code == 422

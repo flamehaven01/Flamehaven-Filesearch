@@ -359,6 +359,9 @@ class PassagesRequest(BaseModel):
         description="The question again in words that a document may use",
     )
     limit: int = Field(default=PASSAGES, ge=1, le=50, description="Most passages")
+    skip: int = Field(
+        default=0, ge=0, description="Passages of this search that you have already"
+    )
 
 
 class ConfirmRequest(BaseModel):
@@ -1225,7 +1228,12 @@ async def find_passages(
         validate_search_request(text)[0] for text in (body.query, *body.rewrites)
     ]
     result = await run_in_threadpool(
-        searcher.find_passages, query, body.store_name, rewrites, body.limit
+        searcher.find_passages,
+        query,
+        body.store_name,
+        rewrites,
+        body.limit,
+        body.skip,
     )
     return _passage_result(result, get_request_id(request))
 

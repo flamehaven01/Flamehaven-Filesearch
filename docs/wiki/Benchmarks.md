@@ -172,7 +172,27 @@ Adding the vectors (283 and 387 in the first 20) or taking at most 3, 5 or 8 pas
 
 The first row shows that it works, not how much it helps: how often people ask again, and in how different words, was not measured. The second row is the price: remembered words shift the weight of words a little for everybody. In the first 20 passages the other questions lost none (317 before and after).
 
-**Not measured:** how often a real model picks the right passage, or rightly says that there is none. The whole way was tried over HTTP with four questions about a law, put in everyday words by the AI assistant that also works on the search: one had its answer in the first 20 passages at once, three after one rewrite, and `/api/search` showed all four after they were remembered, also after a restart.
+**Length.** Nearly half of the answers with 20 passages were longer than 30 kB, which the shell of an AI agent refused to show. So one answer now has at most 26 kB, and a second request gets the rest. Passages are cut at fixed places, mostly within a word; now their first and last sentence are completed when they are shown:
+
+| The same 395 and 400 questions | Before | Now |
+|---|---|---|
+| Answers over 30 kB | 181 and 200 | 0 and 0 |
+| Longest answer | 43 kB | 26.5 kB |
+| Passage begins or ends between words | 44% and 40% | 100% and 100% |
+| Passage begins or ends between sentences | 11% and 5% | 95% and 99% |
+| Characters of a passage, on average | 786 and 794 | 900 and 924 |
+| Phrase in the first answer | 287 and 387 | 279 and 385 |
+| Phrase in all 20 passages | 287 and 387 | 287 and 387 |
+
+**With a real model.** On 2026-12-28, before the change of length, one instance of a large model (`claude-opus-5-6`) wrote 48 questions about random places in 128 public documents (4,737 passages) without seeing the search. Four other instances answered 12 each by the instructions in [Search for AI Agents](Search_for_AI_Agents.md):
+
+| Questions | n | Right | Answer in the passages of the first search |
+|---|---|---|---|
+| In the words of the document | 12 | 12 | 12 |
+| In everyday words | 20 | 20 | 15 |
+| Without an answer in the documents | 16 | 16 said so | |
+
+Limits: with 48 questions the true share of errors can still be up to about 6%. The five answers that needed other wordings were all in famous English texts, which the model knows by heart, so this does not show how well it works with documents that it has never seen. Smaller models were not tested, and the questions were written by the same model that answered.
 
 ## Speed
 

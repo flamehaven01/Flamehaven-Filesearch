@@ -20,8 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `POST /api/passages` gives up to 20 passages to read and takes other wordings of the
   question; `POST /api/passages/confirm` checks that a quote stands in its passage, and
   can remember the question there, so that later searches find the passage without a
-  model. In Python `find_passages()` and `confirm_passage()`. With instructions to copy
-  for the model ([Search_for_AI_Agents.md](docs/wiki/Search_for_AI_Agents.md)).
+  model. Passages begin and end with whole sentences where one ends within 300 characters,
+  and one answer has at most 26 kB, because tools of AI agents refuse long outputs; `more`
+  and `skip` give the rest. In Python `find_passages()` and `confirm_passage()`. With
+  instructions to copy for the model
+  ([Search_for_AI_Agents.md](docs/wiki/Search_for_AI_Agents.md)).
 
 ### Fixed
 
