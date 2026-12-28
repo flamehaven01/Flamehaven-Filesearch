@@ -3,9 +3,18 @@
 .gitignore
 .gitattributes
 
+# Secrets and data of this computer
+.env
+.env.*
+**/*.pem
+**/*.key
+data/
+.flamehaven_data/
+**/*.db
+
 # Python
-__pycache__
-*.py[cod]
+**/__pycache__
+**/*.py[cod]
 *$py.class
 *.so
 .Python
@@ -48,6 +57,13 @@ tests/
 # OS
 .DS_Store
 Thumbs.db
+
+# Tools
+.mypy_cache/
+.ruff_cache/
+.internal/
+.audit/
+flamehaven_filesearch/.*
 
 # Temp files
 tmp/

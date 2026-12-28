@@ -9,14 +9,22 @@ import time
 import pytest
 
 
+def fastest(call, times=5):
+    """Seconds of the fastest of several calls: other programs only make it slower"""
+    seconds = []
+    for _ in range(times):
+        start = time.perf_counter()
+        result = call()
+        seconds.append(time.perf_counter() - start)
+    return min(seconds), result
+
+
 class TestResponseTimes:
     """Test API endpoint response times"""
 
     def test_health_endpoint_response_time(self, client):
         """Test health endpoint responds quickly"""
-        start = time.time()
-        response = client.get("/health")
-        elapsed = time.time() - start
+        elapsed, response = fastest(lambda: client.get("/health"))
 
         assert response.status_code == 200
         # Health check should be very fast (<100ms)

@@ -1,14 +1,11 @@
 # Dockerfile for FLAMEHAVEN FileSearch API
-# Phase 2: Semantic Search with DSP v2.0 Algorithm
-# Zero ML dependencies - Pure algorithmic implementation
 
 FROM python:3.13-slim
 
 # Metadata
 LABEL maintainer="Flamehaven Team"
-LABEL version="1.10.0"
-LABEL description="Flamehaven FileSearch with Semantic Search (DSP v2.0)"
-LABEL phase="Phase 2 - Semantic Resonance"
+LABEL version="1.11.0"
+LABEL description="Self-hosted document search with an HTTP API"
 
 # Set working directory
 WORKDIR /app

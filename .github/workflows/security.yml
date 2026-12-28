@@ -20,6 +20,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+      - name: Gitleaks finds a made-up key in a page of the documentation
+        run: |
+          mkdir -p planted/docs
+          echo "token: ghp_$(openssl rand -hex 18)" > planted/docs/page.md
+          code=0
+          docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            dir --redact --config .gitleaks.toml planted || code=$?
+          rm -r planted
+          test "$code" = 1
       - name: Gitleaks
         run: |
           docker run --rm -v "$PWD:/repo" -w /repo ghcr.io/gitleaks/gitleaks:v8.30.1 \

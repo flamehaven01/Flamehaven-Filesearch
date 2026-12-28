@@ -59,5 +59,4 @@ A language model can follow instructions that stand in a document. Four gates st
 - A long random `FLAMEHAVEN_ADMIN_KEY` (`openssl rand -base64 32`), used only to create keys.
 - One key per person or program, with `store:NAME` and no permission more than needed.
 - `PERSIST_PATH` and `data/` readable for the server only, and in your backup.
-- Python 3.11 or newer. The versions of `starlette` and `python-multipart` without known holes do not run on older ones.
 - `pip install -U "flamehaven-filesearch[api]"` now and then, and `pip-audit`.

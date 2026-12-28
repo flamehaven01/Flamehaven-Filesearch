@@ -125,10 +125,7 @@ class IntentRefiner:
         if is_corrected:
             self.stats["corrected_queries"] += 1
 
-        # Optional query expansion (non-neural DSP recall lever).
-        # Appending synonyms that occur in target docs injects overlapping
-        # hash features (DSP) and matching BM25 terms — bridges zero-overlap
-        # semantic gaps. Deterministic; strict no-op when no expander.
+        # Synonyms from the file of the user, if there is one
         if self.expander is not None:
             extra = self.expander.expand(corrected_keywords, full_query=normalized)
             if extra:

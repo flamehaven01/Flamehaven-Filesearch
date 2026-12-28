@@ -129,7 +129,7 @@ values can be compared. Not present in answers of Gemini's own file search.
 `answer` without a language model: the best passage of the first source (up to 800
 characters) and up to four more of 300 characters, each after an empty line. The second
 one is the next best passage of the first source, if it has another one with words of
-the question (since v1.10.0); the others come from the next sources.
+the question (since v1.11.0); the others come from the next sources.
 
 `answer` has no images, and no links to addresses that stand neither in the documents nor
 in the question; an unknown bare address is replaced by `[link removed]`. Access keys of
@@ -244,6 +244,7 @@ Process multiple queries in a single request.
 
 `mode` is `sequential` (default) or `parallel`. Up to 100 queries. `max_results`
 limits the sources of each query (1-10, never more than `MAX_SOURCES`).
+`GET /api/batch-search/status` gives these limits to a program.
 
 ---
 
@@ -295,6 +296,11 @@ Delete a store and all its indexed content.
 
 ## 🛠️ Admin & Cache Control
 
+### `GET /api/admin/keys` and `DELETE /api/admin/keys/{key_id}`
+
+Lists the API keys that you created, without the keys themselves, and revokes one of
+them. A revoked key stops working at once; its entry stays in the list.
+
 ### `GET /api/admin/cache/stats`
 Returns real-time cache statistics, including **GravitasPacker** compression ratios.
 
@@ -323,6 +329,17 @@ Usage of all keys, or of `api_key_id`, for the past `hours` (default: 24):
 `total_requests`, `total_tokens`, `total_bytes`, `avg_duration_ms`, `success_rate`
 (percent) and `top_endpoints`.
 
+### `GET /api/admin/usage/trend`
+
+The same by day, for the past `days` (default: 30), of all keys or of `api_key_id`. Each
+entry of `data` has `day`, `requests`, `tokens`, `bytes`, `avg_duration_ms` and
+`success_rate`.
+
+### `GET /api/admin/usage/alerts`
+
+Keys that used 80% or more of a quota in the past `hours` (default: 24): `api_key_id`,
+`alert_type`, `threshold_pct`, `current_usage`, `quota_limit` and `triggered_at`.
+
 ### `GET`, `POST /api/admin/usage/quota/{api_key_id}` and `/api/admin/usage/quota/global`
 
 Reads or sets `daily_requests`, `daily_tokens`, `monthly_requests` and
@@ -332,7 +349,12 @@ months are UTC.
 
 ### `GET /api/admin/vector/stats`
 
-Returns index statistics for the PostgreSQL pgvector backend. No-op on the default in-memory backend.
+Returns index statistics for the PostgreSQL pgvector backend. This and the other
+`/api/admin/vector/` addresses answer HTTP 400 without `VECTOR_BACKEND=postgres`.
+
+### `GET /api/admin/vector/export`
+
+The number of vectors, in all and by store, and whether the database answers.
 
 ### `POST /api/admin/vector/reindex`
 
@@ -358,7 +380,7 @@ engine could not start.
 ```json
 {
   "status": "healthy",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "uptime_seconds": 3600.0,
   "uptime_formatted": "1h 0m 0s",
   "uptime": "1h 0m 0s",

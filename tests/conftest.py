@@ -68,24 +68,9 @@ def test_api_key():
 
 
 @pytest.fixture
-def temp_db():
-    """Create temporary database for each test"""
-    with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
-        db_path = f.name
-    yield db_path
-    try:
-        Path(db_path).unlink()
-    except FileNotFoundError:
-        pass
-    except PermissionError:
-        # On Windows, retry with delay if locked
-        import time
-
-        time.sleep(0.1)
-        try:
-            Path(db_path).unlink()
-        except (FileNotFoundError, PermissionError):
-            pass
+def temp_db(tmp_path):
+    """A database for each test; pytest removes the folder later"""
+    return str(tmp_path / "keys.db")
 
 
 @pytest.fixture(autouse=True)

@@ -11,6 +11,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.11.0] - 2026-12-28
+
+Your own synonyms, now documented and also for Korean; Python 3.11 or newer; and a search
+for leaked keys in this repository that uses all of its rules.
+
+### Upgrade notes
+
+- **Python 3.11 or newer is required.** Python 3.8, 3.9 and 3.10 get no more security
+  fixes, and neither do the versions of `starlette` and `python-multipart` that run on
+  them. On an older Python, pip goes on installing 1.10.0, which gets no fixes either.
+- With `QUERY_EXPANSION_PATH`, more questions than before get your synonyms, see "Fixed".
+- Nothing needs to be uploaded again; stored documents and vectors do not change.
+
+### Added
+
+- **Your own synonyms are documented**
+  ([Hybrid_Search.md](docs/wiki/Hybrid_Search.md#your-own-synonyms)): a file that says that
+  "vacation" is also searched as "annual leave". The setting `QUERY_EXPANSION_PATH` has been
+  there since 1.6, but no page said so.
+- [Configuration.md](docs/wiki/Configuration.md) names all settings. Sixteen were missing, among
+  them the model for Ollama embeddings (`OLLAMA_EMBEDDING_MODEL`).
+  [API_Reference.md](docs/wiki/API_Reference.md) names all addresses; five were missing.
+  Tests now compare both pages with the code.
+
+### Fixed
+
+- **Synonyms did not work for other forms of a word**: "vacations" did not find the line for
+  "vacation", and no Korean word with a particle was recognized, which is most of them.
+  Now the words are compared in the form that the search index uses.
+- A synonym file saved by Windows Notepad with a byte order mark was ignored.
+
+### Changed
+
+- PDF files are read through the new name of PyMuPDF (`pymupdf` 1.24.3 or newer). The old
+  one, `fitz`, prints a warning and will be removed there.
+
+### Security
+
+- **The check for leaked keys on GitHub did less than it said.** Its configuration replaced
+  the rules of gitleaks with two of its own, and left out the documentation. Now all rules
+  apply, and each run first proves that a made-up key in a page is found.
+- `.gitignore` and `.dockerignore` know `.env.*`, certificates, private keys and the usual
+  files with login data, so that they are not committed or sent to Docker by accident.
+
+---
+
 ## [1.10.0] - 2026-12-28
 
 Closes a hole through which parts of private keys left the server, adds search for AI

@@ -159,7 +159,7 @@ Your PR will be evaluated on:
 - Major changes explained
 
 ### Compatibility
-- Python 3.8+ support
+- Python 3.11+ support
 - Works on Windows, Mac, Linux
 - Docker compatible
 

@@ -71,6 +71,27 @@ def test_versions_agree():
     }
 
 
+def test_every_setting_is_documented():
+    settings = set()
+    for path in (ROOT / "flamehaven_filesearch").rglob("*.py"):
+        found = re.findall(r'(?:getenv|environ\.get)\(\s*"([A-Z0-9_]+)"', _text(path))
+        settings.update(found)
+    settings.discard("PYTEST_CURRENT_TEST")
+    assert len(settings) > 50  # the pattern still finds them
+    page = _text(ROOT / "docs" / "wiki" / "Configuration.md")
+    assert sorted(name for name in settings if f"`{name}`" not in page) == []
+
+
+def test_every_route_is_documented():
+    pytest.importorskip("fastapi")
+    from flamehaven_filesearch.api import app
+
+    routes = [path for path in app.openapi()["paths"] if path.startswith("/api/")]
+    assert len(routes) > 20
+    page = _text(ROOT / "docs" / "wiki" / "API_Reference.md")
+    assert sorted(path for path in routes if path not in page) == []
+
+
 def test_no_hype():
     path = ROOT / "tools" / "slop_detector.py"
     spec = importlib.util.spec_from_file_location("slop_detector", path)

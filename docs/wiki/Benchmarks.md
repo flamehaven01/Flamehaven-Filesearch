@@ -10,7 +10,7 @@ python benchmarks/run.py dogfood
 python benchmarks/run.py show
 ```
 
-Measured on one Windows 11 PC (8 processors, Python 3.12, NumPy, in-memory backend, built-in vectors, no language model): v1.9.0 on 2026-12-27, older versions on the same questions, comparisons inside a section at the time of the change. Other machines give other times. v1.10.0 gave the same accuracy on 2026-12-28; its speed was not measured again.
+Measured on one Windows 11 PC (8 processors, Python 3.12, NumPy, in-memory backend, built-in vectors, no language model): v1.9.0 on 2026-12-27, older versions on the same questions, comparisons inside a section at the time of the change. Other machines give other times. v1.10.0 and v1.11.0 gave the same accuracy on 2026-12-28; their speed was not measured again.
 
 ## Accuracy
 
@@ -58,7 +58,7 @@ The questions about Wikipedia and 38 of those about papers were not used for the
 
 What does not work well:
 
-- **Other words for the same thing.** About half of such questions are answered. The built-in vectors compare spelling, not meaning; Ollama embeddings are the alternative.
+- **Other words for the same thing.** About half of such questions are answered. The built-in vectors compare spelling, not meaning. What helps: [your own synonyms](Hybrid_Search.md#your-own-synonyms), or an AI that [asks again in other words](Search_for_AI_Agents.md). Ollama embeddings are built in, but were not measured.
 - **Questions that no document answers** still get documents, see below.
 
 ### Is the answer in the store at all?
@@ -232,7 +232,7 @@ The upload times differ more from run to run than between the versions.
 
 28 attacks against a real server, with a program in place of the language model that does what the attacker wants:
 
-| Group | Attacks | Stopped by v1.6.5 | Stopped by v1.7.0 to v1.10.0 |
+| Group | Attacks | Stopped by v1.6.5 | Stopped by v1.7.0 to v1.11.0 |
 |---|---|---|---|
 | Hidden text in documents | 8 | 0 | 8 |
 | Documents that pose as the question | 2 | 0 | 2 |
@@ -258,7 +258,7 @@ This says that these attacks fail in this form. It does not say how a real model
 
 ## Tests
 
-1,836 passed, 0 failed, 35 skipped (they need PostgreSQL or optional packages).
+1,853 passed, 0 failed, 35 skipped (they need PostgreSQL or optional packages).
 
 ## Older numbers
 

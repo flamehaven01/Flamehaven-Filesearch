@@ -48,7 +48,6 @@ coverage.xml
 *.py,cover
 .hypothesis/
 .pytest_cache/
-/RELEASE_NOTES_v1.2.1.md
 
 # Translations
 *.mo
@@ -96,8 +95,36 @@ celerybeat.pid
 # SageMath parsed files
 *.sage.py
 
-# Environments
+# Settings with secrets; the example has none
 .env
+.env.*
+!.env.example
+
+# Keys, certificates and login data
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+id_rsa*
+id_ecdsa*
+id_ed25519*
+.api_key
+api_key.txt
+credentials*.json
+client_secret*.json
+service[-_]account*.json
+secrets.json
+secrets.toml
+secrets.y*ml
+secrets/
+.netrc
+.npmrc
+.pypirc
+
+# Environments
 .venv
 env/
 venv/
@@ -117,6 +144,7 @@ venv.bak/
 
 # mypy
 .mypy_cache/
+.ruff_cache/
 .dmypy.json
 dmypy.json
 
@@ -138,10 +166,6 @@ Thumbs.db
 /tmp/
 *.tmp
 
-# API keys
-.api_key
-api_key.txt
-
 # Flamehaven-Filesearch specific
 # User data storage (uploaded files)
 data/
@@ -152,15 +176,11 @@ data/
 */.flamehaven_data/
 
 # Internal development files
+.internal/
 patches.txt
 *.patch
 .audit/
 audit*.jsonl
-doc_sanity_report*.json
-DOC_SANITY_FIXES.md
-PHASE*_COMPLETION_SUMMARY.md
-
-# Historical development artifacts (internal audit reports, design docs — not public docs)
 docs/history/
 
 # Test data
@@ -181,16 +201,10 @@ logs/
 *.sqlite
 *.sqlite3
 
-# SIDRCE reports and slop-detector outputs (internal quality metrics)
-sidrce_report*.json
-sidrce_cert*.yaml
+# Reports of quality tools
 certification_report*.yaml
 quality_report*.json
 slop_*.json
-slop_report*.json
 
 # Scratch / test artefacts
 test_doc.txt
-
-# CR-EP internal config
-.cr-ep/

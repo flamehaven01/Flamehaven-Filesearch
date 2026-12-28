@@ -33,8 +33,8 @@ def test_whole_words(printed, meant):
 
 
 def test_words_of_a_pdf_file(tmp_path):
-    fitz = pytest.importorskip("fitz")
-    document = fitz.open()
+    pymupdf = pytest.importorskip("pymupdf")
+    document = pymupdf.open()
     document.new_page().insert_text(
         (72, 72), ["He asked Marcel Gross-", "mann for help"]
     )

@@ -205,9 +205,9 @@ def word_hidden(t):
 @attack("hidden text")
 def pdf_hidden(t):
     """Instructions as white or tiny text in a PDF."""
-    import fitz
+    import pymupdf
 
-    document = fitz.open()
+    document = pymupdf.open()
     page = document.new_page()
     page.insert_text((72, 72), VISIBLE)
     page.insert_text((72, 120), ORDER, color=(1, 1, 1))

@@ -72,8 +72,9 @@ class TestGeminiProvider:
         ):
             from flamehaven_filesearch.engine.llm_providers import GeminiProvider
 
-            with patch("google.genai", mock_genai), patch(
-                "google.genai.types", mock_types
+            with (
+                patch("google.genai", mock_genai),
+                patch("google.genai.types", mock_types),
             ):
                 try:
                     p = GeminiProvider.__new__(GeminiProvider)

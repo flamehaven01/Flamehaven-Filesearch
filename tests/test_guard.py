@@ -126,13 +126,13 @@ class TestHiddenText:
         assert extract_text(str(tmp_path / "a.docx")).split() == ["seen", "header"]
 
     def test_pdf(self, tmp_path):
-        fitz = pytest.importorskip("fitz")
-        document = fitz.open()
+        pymupdf = pytest.importorskip("pymupdf")
+        document = pymupdf.open()
         page = document.new_page()
         page.insert_text((72, 72), "seen")
         page.insert_text((72, 120), "white", color=(1, 1, 1))
         page.insert_text((72, 160), "tiny", fontsize=0.5)
-        page.draw_rect(fitz.Rect(60, 190, 300, 230), fill=(0, 0, 0.5))
+        page.draw_rect(pymupdf.Rect(60, 190, 300, 230), fill=(0, 0, 0.5))
         page.insert_text((72, 210), "header", color=(1, 1, 1))
         document.save(tmp_path / "a.pdf")
         assert extract_text(str(tmp_path / "a.pdf")).split() == ["seen", "header"]

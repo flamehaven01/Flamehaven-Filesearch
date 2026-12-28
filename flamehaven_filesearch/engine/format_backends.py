@@ -148,9 +148,9 @@ class PDFBackend(AbstractFormatBackend):
 
     def _try_pymupdf(self, file_path: str) -> str:
         try:
-            import fitz
+            import pymupdf
 
-            doc = fitz.open(file_path)
+            doc = pymupdf.open(file_path)
             pages = [_visible_pdf_text(page) for page in doc]
             doc.close()
             return "\n\n".join(page for page in pages if page.strip())
@@ -490,11 +490,11 @@ def _visible_pdf_text(page: Any) -> str:
     text = page.get_text()
     if not text.strip():
         return text
-    import fitz
+    import pymupdf
 
     lines = [
         line["spans"]
-        for block in page.get_text("dict", flags=fitz.TEXTFLAGS_TEXT)["blocks"]
+        for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)["blocks"]
         for line in block.get("lines", [])
     ]
     spans = [span for line in lines for span in line if span["text"].strip()]

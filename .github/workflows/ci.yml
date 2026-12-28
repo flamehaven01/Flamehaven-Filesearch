@@ -30,8 +30,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-24.04 ]  # newer images have no Python 3.8
-        python: [ '3.8', '3.9', '3.10', '3.11', '3.12', '3.13', '3.14' ]
+        os: [ ubuntu-24.04 ]
+        python: [ '3.11', '3.12', '3.13', '3.14' ]
         extras: [ 'dev,api' ]  # what a small installation has
         include:
           # with the parsers and model providers; file names work differently here

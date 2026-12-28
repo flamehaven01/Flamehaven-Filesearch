@@ -10,16 +10,14 @@ google-genai>=0.2.0
 # request (CVE-2026-155725, CVE-2026-54283, CVE-2026-149228)
 fastapi>=0.121.1
 uvicorn[standard]>=0.24.0
-starlette>=1.11.0; python_version >= '3.11'
-python-multipart>=0.0.35; python_version >= '3.11'
-python-multipart>=0.0.6; python_version < '3.11'
+starlette>=1.11.0
+python-multipart>=0.0.35
 httpx>=0.24.1
 requests>=2.31.0
 slowapi>=0.1.9
 psutil>=5.9.6
 cryptography>=42.0.0
-PyJWT>=2.15.0; python_version >= '3.9'
-PyJWT>=2.8.0; python_version < '3.9'
+PyJWT>=2.15.0
 
 # Performance & Monitoring
 python-json-logger>=2.0.1

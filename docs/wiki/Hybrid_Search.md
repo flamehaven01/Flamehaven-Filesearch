@@ -218,6 +218,28 @@ words of the question is shown as before. How often it works:
 
 ---
 
+## Your own synonyms
+
+The search compares words, so a question about "vacation" does not find a document that only says "annual leave". If you know such pairs, write them into a JSON file and name it in `QUERY_EXPANSION_PATH`:
+
+```json
+{
+  "vacation": ["annual leave", "days off"],
+  "sick note": ["medical certificate"],
+  "휴가": ["연차"]
+}
+```
+
+A question with a word on the left is then also searched with the words on the right, in all search modes and in `POST /api/passages`. Other forms of the left word count too: "vacations", and "휴가는" with a Korean particle.
+
+- It works from left to right only. For both directions write both lines.
+- One question gets at most 6 synonyms (`QUERY_EXPANSION_MAX_EXTRA`).
+- A synonym counts as much as a word of the question. A document with another word of the question can still come first.
+- The file is read when the server starts. If it cannot be read, the server starts without it and the log says why.
+- There is no list built in: which words mean the same depends on your documents.
+
+---
+
 ## Quality Gate & Meta-Learner
 
 Implemented in `engine/quality_gate.py`. Zero new dependencies
@@ -292,12 +314,11 @@ Alpha is clamped to [0.2, 0.8]. Stored per-store in `self._meta_alpha`.
 
 ## Configuration
 
-No new config fields. Controlled by existing `Config`:
-
 | Field | Default | Effect |
 |---|---|---|
 | `max_sources` | 5 | Number of results |
-| `vector_index_backend` | `"auto"` | Selects ChronosGrid or postgres for semantic leg |
+| `vector_backend` | `memory` | `memory` compares the vectors in this process, `postgres` in the database |
+| `query_expansion_path` | none | File with [your own synonyms](#your-own-synonyms) |
 
 ---
 
@@ -308,4 +329,3 @@ No new config fields. Controlled by existing `Config`:
 - Remote (Gemini API) mode does not use BM25. Hybrid mode only applies to
   local and provider-RAG modes.
 - Chunk atom granularity is fixed at 800/120-char window/overlap.
-  Future: configurable via `Config`.

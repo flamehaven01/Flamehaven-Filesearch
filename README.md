@@ -11,7 +11,7 @@
 [![PyPI downloads](https://img.shields.io/pypi/dm/flamehaven-filesearch.svg?label=PyPI%20downloads)](https://pypi.org/project/flamehaven-filesearch/)
 [![GitHub stars](https://img.shields.io/github/stars/flamehaven01/Flamehaven-Filesearch?style=flat&label=stars)](https://github.com/flamehaven01/Flamehaven-Filesearch/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 
 [Quick Start](#quick-start) • [Features](#features) • [Security](#security) • [Documentation](#documentation) • [Contributing](#contributing)
@@ -70,6 +70,7 @@ Operational caveats kept visible in-repo</p>
 | **Sections of a paper** | Ask for the conclusion, the methods or the limitations of a paper and get that section ([how](docs/wiki/Hybrid_Search.md#sections-of-a-paper)) |
 | **Is the answer there?** | `search_confidence` says how much of the question was found; `low_confidence` marks results that probably do not answer it, and `missing_words` names the words of the question that the first document does not have ([how often they are right](docs/wiki/Benchmarks.md)) |
 | **For AI agents** | An agent with its own model gets up to 20 passages to read, has its quote checked, and can have the question remembered so that it is found without a model next time ([how](docs/wiki/Search_for_AI_Agents.md)) |
+| **Your own synonyms** | A file says that "vacation" is also searched as "annual leave" ([how](docs/wiki/Hybrid_Search.md#your-own-synonyms)) |
 | **34 file formats** | PDF, DOCX/DOC, XLSX, PPTX, RTF, HTML, CSV, LaTeX, WebVTT, images and plain text, see [Document Parsing](docs/wiki/Document_Parsing.md) |
 | **Built-in vectors** | Hashes of words and parts of words: no model, no download, the same text always gives the same vector. Ollama embeddings are optional |
 | **Answers** | Gemini, OpenAI, Anthropic, Ollama or any OpenAI-compatible server; without one you get the best passages |
@@ -233,7 +234,7 @@ tool = FlamehavenCrewAITool()           # pass to your agent's tools list
 
 ### LLM Provider Selection
 
-FLAMEHAVEN supports four LLM backends — switch with a single env var:
+One environment variable chooses the language model:
 
 | `LLM_PROVIDER` | Required variables | Notes |
 |---|---|---|
@@ -313,9 +314,9 @@ Measured on one Windows PC with 8 processors, with the built-in vectors and with
 | Add a small file to 214 real documents | 2,349 ms (v1.7.0) | 43 ms |
 | Attacks stopped, of 28 | 0 | 28 |
 
-v1.10.0 finds the right document exactly as often as v1.9.0 and stops the same 28 attacks. Its speed was not measured again.
+v1.10.0 and v1.11.0 find the right document exactly as often as v1.9.0 and stop the same 28 attacks. Their speed was not measured again.
 
-**The search matches words.** On 15 kinds of text (116 documents, 395 questions), v1.9.0 `hybrid` showed the right passage for 89% of the questions asked in the words of the document, 28% of those in other words, and 20% of those about a meaning the text does not state ([details](docs/wiki/Benchmarks.md#fifteen-kinds-of-text)).
+**The search matches words**, not meanings. [Your own synonyms](docs/wiki/Hybrid_Search.md#your-own-synonyms) can name other words for the same thing. On 15 kinds of text (116 documents, 395 questions), v1.9.0 `hybrid` showed the right passage for 89% of the questions asked in the words of the document, 28% of those in other words, and 20% of those about a meaning the text does not state ([details](docs/wiki/Benchmarks.md#fifteen-kinds-of-text)).
 
 How it was measured, what does not work well, and how to repeat it: [Benchmarks](docs/wiki/Benchmarks.md).
 
@@ -393,7 +394,7 @@ Documents are text from strangers, and a language model may follow what is writt
 
 Around it: API keys for single stores, a stop after 20 wrong keys per minute, size limits before a body is read, security headers, a log with request numbers.
 
-`python benchmarks/run.py attacks` runs 28 attacks against a real server: v1.6.5 stops none of them, v1.10.0 stops all. That is no proof of safety. A model can still be persuaded by text that everybody can see, so check answers that matter. Limits, and how to report a problem: [SECURITY.md](SECURITY.md).
+`python benchmarks/run.py attacks` runs 28 attacks against a real server: v1.6.5 stops none of them, v1.11.0 stops all. That is no proof of safety. A model can still be persuaded by text that everybody can see, so check answers that matter. Limits, and how to report a problem: [SECURITY.md](SECURITY.md).
 
 Use HTTPS (nginx, Traefik) and a random admin key:
 

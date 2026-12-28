@@ -1,7 +1,7 @@
 # Architecture Overview
 
 Flamehaven FileSearch balances a compact local-first retrieval stack with explicit API, provider, and storage boundaries. This
-document describes the moving parts as of **v1.10.0**. What came with which version stands in [CHANGELOG.md](../../CHANGELOG.md).
+document describes the moving parts as of **v1.11.0**. What came with which version stands in [CHANGELOG.md](../../CHANGELOG.md).
 
 ---
 
@@ -27,7 +27,7 @@ Request → │ FastAPI Router│ ─────> │ Middleware  │ ──┐
                                  │                        │
                                  ▼                        ▼
                           ┌────────────┐        ┌────────────────┐
-                          │ DSP v2.0   │        │ Chronos-Grid   │
+                          │ DSP v3.0   │        │ Chronos-Grid   │
                           │ (Vectorizer)│        │ (Vector Store) │
                           └────────────┘        └────────────────┘
 ```
