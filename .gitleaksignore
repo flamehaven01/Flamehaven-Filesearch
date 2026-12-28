@@ -1,0 +1,11 @@
+# Placeholders in old versions of the documentation, each looked at on 2026-12-28:
+# YOUR_ADMIN_KEY, admin-key, dev_admin_key_12345 and sk_live_...
+25b0bb56391a5fabd04ae14535679308e6ca3ca8:README.md:curl-auth-header:120
+771b3e726f44780ee9a333c0ce8b21c92dd89430:README.md:curl-auth-header:138
+771b3e726f44780ee9a333c0ce8b21c92dd89430:README.md:curl-auth-header:143
+c72a4506960bbf8e597285296153304910eda992:docs/history/PHASE6_AUTH_DESIGN.md:curl-auth-header:168
+c72a4506960bbf8e597285296153304910eda992:docs/history/PHASE6_AUTH_DESIGN.md:curl-auth-header:204
+d63a4136c194de1e685e16e8af1317d1e6d89c34:docs/V1.4.1_IMPLEMENTATION_SUMMARY.md:curl-auth-header:263
+d63a4136c194de1e685e16e8af1317d1e6d89c34:docs/V1.4.1_IMPLEMENTATION_SUMMARY.md:curl-auth-header:275
+d63a4136c194de1e685e16e8af1317d1e6d89c34:docs/V1.4.1_IMPLEMENTATION_SUMMARY.md:curl-auth-header:279
+d63a4136c194de1e685e16e8af1317d1e6d89c34:docs/V1.4.1_IMPLEMENTATION_SUMMARY.md:curl-auth-header:283
