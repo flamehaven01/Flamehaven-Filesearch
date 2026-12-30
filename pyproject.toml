@@ -191,7 +191,6 @@ source = ["flamehaven_filesearch"]
 omit = [
     "tests/*",
     "examples/*",
-    "flamehaven_filesearch/dashboard.py",    # UI/HTML generation
 ]
 
 [tool.coverage.report]

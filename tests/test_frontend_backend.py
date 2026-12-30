@@ -15,7 +15,7 @@ from flamehaven_filesearch import __version__
 
 class TestSearchPageContract:
     """
-    Validates /api/search contract for frontend/dashboard/search.html
+    Validates /api/search contract for frontend/dashboard/index.html
 
     Frontend JS reads:
     - data.request_id       (meta display)
@@ -27,7 +27,7 @@ class TestSearchPageContract:
 
     def test_search_payload_shape_accepted(self, client):
         """Contract: Search page POST payload is accepted by the backend."""
-        # This mirrors the exact payload built in search.html postSearch()
+        # This mirrors the exact payload built in assets/search.js request()
         payload = {
             "query": "example query",
             "store_name": "default",
@@ -186,7 +186,7 @@ class TestUploadPageContract:
 
 class TestMetricsPageContract:
     """
-    Validates /metrics contract for frontend/dashboard/metrics.html
+    Validates /metrics contract for frontend/dashboard/server.html
 
     Frontend JS reads:
     - data.uptime_seconds        (Uptime card)
@@ -250,7 +250,7 @@ class TestMetricsPageContract:
 class TestCachePageContract:
     """
     Validates /api/metrics + /api/admin/cache/flush contract
-    for frontend/dashboard/cache.html
+    for frontend/dashboard/server.html
 
     Frontend JS reads from GET /api/metrics:
     - data.cache.search_cache.current_size
@@ -267,7 +267,7 @@ class TestCachePageContract:
         resp = client.get("/api/metrics")
         if resp.status_code == 200:
             data = resp.json()
-            # Cache block is used by cache.html
+            # Cache block is used by server.html
             assert (
                 "cache" in data
             ), "Frontend reads data.cache for cache stats. Block missing!"
@@ -316,7 +316,7 @@ class TestCachePageContract:
 
 class TestDashboardPageContract:
     """
-    Validates /health + /api/metrics contract for landing.html Dashboard.
+    Validates /health + /api/metrics contract for frontend/dashboard/server.html.
 
     Frontend reads from GET /health:
     - data.status          (healthy/unhealthy)

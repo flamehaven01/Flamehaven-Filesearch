@@ -290,7 +290,7 @@ Delete a store and all its indexed content.
 
 **Response:** `{ "status": "success" }`
 
-> **Dashboard:** The **Admin → Stores** tab provides a full UI for these three endpoints (create, list, delete).
+> **Dashboard:** the page **Stores** makes, lists and deletes stores.
 
 ---
 
@@ -364,7 +364,7 @@ Rebuilds the HNSW vector index. Causes brief query degradation during rebuild. P
 
 Runs `VACUUM ANALYZE` on the vector table. Recommended after bulk deletes or large ingestion runs.
 
-> **Dashboard:** The **Admin → Ops** tab surfaces Usage Stats + all three vector operations with inline JSON output.
+> **Dashboard:** the page **Server** shows the usage of the last 30 days and, with PostgreSQL, the three vector operations.
 
 ---
 

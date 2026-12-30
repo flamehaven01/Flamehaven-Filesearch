@@ -102,14 +102,12 @@ class TestAdminDashboard:
         assert response.status_code == 200
         assert "text/html" in response.headers.get("content-type", "")
 
-    def test_dashboard_contains_metrics(self, authenticated_client):
-        """Test that dashboard displays metrics"""
+    def test_dashboard_is_the_page_for_keys(self, authenticated_client):
+        """The old address shows the page that lists and makes keys"""
         response = authenticated_client.get("/admin/dashboard")
         assert response.status_code == 200
-        html = response.text
-        # Should contain typical dashboard elements
-        assert "API Keys" in html or "api" in html.lower()
-        assert "Request" in html or "request" in html.lower()
+        assert 'id="keys"' in response.text
+        assert "Make key" in response.text
 
     def test_admin_create_key_endpoint(self, authenticated_client):
         """Test admin endpoint for creating API keys"""

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Search the documents of a store.">
+<title>Search - FileSearch</title>
+<link rel="icon" href="assets/favicon.svg">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/components.css">
+<link rel="stylesheet" href="assets/filesearch.css">
+<script type="module" src="assets/search.js"></script>
+</head>
+<body class="home">
+<div class="shell">
+  <div class="rail">
+    <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.11.0</small></a>
+    <nav aria-label="Pages">
+      <a href="./" aria-current="page"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
+      <a href="upload.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#add"/></svg>Add documents</a>
+      <a href="stores.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Stores</a>
+      <a href="keys.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
+      <a href="server.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
+    </nav>
+    <footer>
+      <details class="access">
+        <summary>Access key<span id="access-state"></span></summary>
+        <input class="fh-input" id="access-key" type="password" autocomplete="off" aria-label="Access key">
+        <p class="quiet">Kept in this browser. New keys are made on the page <a href="keys.html">Keys</a>.</p>
+      </details>
+      <p class="state" role="status">Asking the server</p>
+    </footer>
+  </div>
+
+  <main class="stage">
+    <div class="wrap">
+      <header><h1>What are you looking for?</h1></header>
+      <form class="search" id="search">
+        <div class="ask">
+          <textarea id="query" rows="2" aria-label="Your question" placeholder="A question or a few words" autofocus></textarea>
+          <div class="ask-bar">
+            <label>Store <select class="fh-input" id="store"></select></label>
+            <fieldset class="modes" aria-label="Search mode" aria-describedby="mode-help">
+              <label><input type="radio" name="mode" value="keyword" checked>Keyword</label>
+              <label><input type="radio" name="mode" value="hybrid">Hybrid</label>
+              <label><input type="radio" name="mode" value="semantic">Semantic</label>
+            </fieldset>
+            <button class="fh-button" id="run">Search</button>
+          </div>
+        </div>
+        <p class="quiet" id="mode-help"></p>
+        <details class="more">
+          <summary>More options</summary>
+          <div class="options">
+            <label class="fh-field">Search with a picture<input class="fh-input" id="picture" type="file" accept="image/*"></label>
+            <label class="fh-field">Language model
+              <select class="fh-input" id="model">
+                <option value="">Set on the server</option>
+                <option>gemini-2.5-flash</option>
+                <option>gemini-2.0-flash</option>
+              </select>
+            </label>
+            <label class="fh-field">Longest answer, tokens<input class="fh-input" id="tokens" type="number" min="1" max="8192" value="1024"></label>
+            <label class="fh-field">Temperature, 0 to 1<input class="fh-input" id="temperature" type="number" min="0" max="1" step="0.1" value="0.5"></label>
+          </div>
+        </details>
+      </form>
+      <div id="message" role="alert" hidden></div>
+      <section class="folder" id="result" aria-live="polite" hidden>
+        <div class="folder-tab"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg><span id="result-store"></span></div>
+        <div class="folder-body" id="result-body"></div>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

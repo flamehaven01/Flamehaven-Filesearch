@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The dashboard is new: five pages in one style, and nothing in them comes from another
+server.
+
+### Changed
+
+- **Five pages instead of six**: Search, Add documents, Stores, Keys, Server. The overview,
+  the cache and the metrics showed the same numbers; they are one page now, *Server*. The
+  addresses of the former pages lead to the new ones, and so do `/admin/dashboard` and
+  `/admin/health-check`.
+- **Works without the internet.** The pages loaded their style, font and icons from three
+  other servers and were bare text without them. All of it is part of the package now, and
+  the browser is told to refuse anything else (`Content-Security-Policy`).
+- Search shows the passages one by one, with the words of the question in bold, and next to
+  them the documents. When the search is not sure of its answer, the page says so.
+- The upload page shows the result of each file with the reason if it was not read. Its
+  progress bar is gone: the percentages were not measured.
+- A key can be made with the right to manage keys and the server, and used in the browser at
+  once.
+
+### Fixed
+
+- `http://localhost:8000/dashboard/`, the address in the README, answered 404.
+- The list of stores on the search page needed an admin key when the browser was on another
+  computer. It needs a key with the right `stores` now.
+
 ---
 
 ## [1.11.0] - 2026-12-28

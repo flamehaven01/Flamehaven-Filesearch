@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Make, search and delete stores.">
+<title>Stores - FileSearch</title>
+<link rel="icon" href="assets/favicon.svg">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/components.css">
+<link rel="stylesheet" href="assets/filesearch.css">
+<script type="module" src="assets/stores.js"></script>
+</head>
+<body>
+<div class="shell">
+  <div class="rail">
+    <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.11.0</small></a>
+    <nav aria-label="Pages">
+      <a href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
+      <a href="upload.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#add"/></svg>Add documents</a>
+      <a href="stores.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Stores</a>
+      <a href="keys.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
+      <a href="server.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
+    </nav>
+    <footer>
+      <details class="access">
+        <summary>Access key<span id="access-state"></span></summary>
+        <input class="fh-input" id="access-key" type="password" autocomplete="off" aria-label="Access key">
+        <p class="quiet">Kept in this browser. New keys are made on the page <a href="keys.html">Keys</a>.</p>
+      </details>
+      <p class="state" role="status">Asking the server</p>
+    </footer>
+  </div>
+
+  <main class="stage">
+    <div class="wrap">
+      <header>
+        <h1 id="title">Stores</h1>
+        <p>A store is a folder of documents that is searched as one.</p>
+      </header>
+      <div id="message" role="alert" hidden></div>
+      <div class="fh-table-frame" id="frame" hidden><table class="fh-table"><tbody id="stores"></tbody></table></div>
+      <form class="row" id="create">
+        <label class="fh-field">Name of a new store<input class="fh-input" id="name" maxlength="64" autocomplete="off" required></label>
+        <button class="fh-button">Make store</button>
+      </form>
+    </div>
+  </main>
+</div>
+</body>
+</html>

@@ -148,18 +148,9 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "max-age=31536000; includeSubDomains"
         )
 
-        # CSP: dashboard static files need external CDN access (Tailwind, Google Fonts)
-        # API endpoints keep a strict policy
+        # The dashboard brings all its scripts, styles and fonts along
         if request.url.path.startswith("/dashboard"):
-            csp = (
-                "default-src 'self'; "
-                "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; "
-                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-                "font-src 'self' https://fonts.gstatic.com; "
-                "img-src 'self' data:; "
-                "connect-src 'self'; "
-                "frame-ancestors 'none';"
-            )
+            csp = "default-src 'self'; frame-ancestors 'none';"
         elif request.url.path in ("/docs", "/redoc"):
             # FastAPI's documentation pages load Swagger UI / ReDoc from a CDN
             csp = (

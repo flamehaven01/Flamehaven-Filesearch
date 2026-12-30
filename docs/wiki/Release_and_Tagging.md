@@ -8,7 +8,7 @@
 
 ## Steps
 
-1. Put the version into `flamehaven_filesearch/__init__.py`, `pyproject.toml`, `Dockerfile` and the six pages in `frontend/dashboard/`.
+1. Put the version into `flamehaven_filesearch/__init__.py`, `pyproject.toml`, `Dockerfile` and the five pages in `frontend/dashboard/`.
 2. Rename `[Unreleased]` in `CHANGELOG.md` to the version and the date.
    `tests/test_docs.py` fails while a place is missing.
 3. Run `python benchmarks/run.py tests`, `attacks`, `accuracy` and `dogfood`. If numbers changed, update [Benchmarks](Benchmarks.md).

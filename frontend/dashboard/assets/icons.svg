@@ -1,0 +1,10 @@
+<!-- Lines take the text color, the flame the fill of .icon in filesearch.css. -->
+<svg xmlns="http://www.w3.org/2000/svg">
+<symbol id="logo" viewBox="0 0 24 24"><path fill="none" d="M3 7a2 2 0 0 1 2-2h4.2l2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path stroke="none" transform="translate(12 13.8) scale(.95)" d="M.3-4.4C.9-2.6 3.3-1.4 3.3 1.2A3.3 3.3 0 0 1-3.3 1.2C-3.3-.2-2.6-1.1-1.9-2-1.7-1.2-1.3-.8-.8-.7-.9-2.1-.6-3.4.3-4.4Z"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><path fill="none" d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M15.3 15.3 20.5 20.5"/></symbol>
+<symbol id="add" viewBox="0 0 24 24"><path fill="none" d="M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9zM13.5 3.5V9H19M12 12v5M9.5 14.5h5"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path fill="none" d="M13.5 3.5H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9zM13.5 3.5V9H19M8.5 13h7M8.5 16.5h4.5"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path fill="none" d="M3 7a2 2 0 0 1 2-2h4.2l2 2.5H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="key" viewBox="0 0 24 24"><path fill="none" d="M8 11.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9M11.2 12.8 20 4M16 8l3 3"/></symbol>
+<symbol id="server" viewBox="0 0 24 24"><path fill="none" d="M5.5 4.5h13a2 2 0 0 1 2 2V9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2M5.5 13h13a2 2 0 0 1 2 2v2.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V15a2 2 0 0 1 2-2M7 7.75h.01M7 16.25h.01"/></symbol>
+</svg>

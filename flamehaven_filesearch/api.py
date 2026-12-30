@@ -47,7 +47,7 @@ from fastapi.exception_handlers import (
     request_validation_exception_handler as fastapi_validation_handler,
 )
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -267,8 +267,21 @@ app.include_router(dashboard_router)
 app.include_router(batch_router)
 app.include_router(ws_router)
 
+# Pages of the dashboard up to 1.11.0, and where their content is now
+for _old, _new in {
+    "search": "",
+    "landing": "server.html",
+    "cache": "server.html",
+    "metrics": "server.html",
+    "admin": "keys.html",
+}.items():
+    app.add_route(
+        f"/dashboard/{_old}.html",
+        RedirectResponse(f"/dashboard/{_new}"),
+        include_in_schema=False,
+    )
+
 # Serve frontend/dashboard directory at /dashboard/
-# This lets browsers open http://host/dashboard/landing.html with working /api/ fetches
 try:
     from pathlib import Path
     from fastapi.staticfiles import StaticFiles
