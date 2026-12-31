@@ -18,7 +18,7 @@ runtime via `/health` (`llm_provider`, `llm_model`) and `/api/metrics` (`config`
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Claude models |
 | `openai_compatible` | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | vLLM, LM Studio, Kimi, etc. |
 
-Outside Docker each model needs its own package: `pip install "flamehaven-filesearch[ollama]"`, or `[google]`, `[openai]` (also for `openai_compatible`) or `[anthropic]`. Without `[ollama]` the server starts, but each search ends with "gave no answer". The Docker image contains all of them.
+Outside Docker each model needs its own package: `pip install "flamehaven-filesearch[ollama]"`, or `[google]`, `[openai]` (also for `openai_compatible`) or `[anthropic]`. Without `[google]` answers are passages, as without a key. Without one of the others `/health`, searches and uploads answer 503, and the log names the command that installs it (up to v1.12.0, a server without `[ollama]` started, and each search ended with "gave no answer"). The Docker image contains all of them.
 
 ```bash
 # Gemini (default)

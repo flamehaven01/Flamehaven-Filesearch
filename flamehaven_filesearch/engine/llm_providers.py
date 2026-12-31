@@ -214,6 +214,14 @@ class OllamaProvider(AbstractLLMProvider):
     """
 
     def __init__(self, model: str, base_url: str = "http://localhost:11434") -> None:
+        try:
+            import httpx
+
+            self._http = httpx
+        except ImportError:
+            raise ImportError(
+                "httpx not installed. " "Run: pip install flamehaven-filesearch[ollama]"
+            )
         self._model = model
         self._url = base_url.rstrip("/")
 
@@ -223,9 +231,7 @@ class OllamaProvider(AbstractLLMProvider):
 
     def generate(self, prompt: str, max_tokens: int, temperature: float) -> str:
         try:
-            import httpx
-
-            resp = httpx.post(
+            resp = self._http.post(
                 f"{self._url}/api/generate",
                 json={
                     "model": self._model,
@@ -245,9 +251,7 @@ class OllamaProvider(AbstractLLMProvider):
             return ""
 
     def stream(self, prompt: str, max_tokens: int, temperature: float) -> Iterator[str]:
-        import httpx
-
-        with httpx.stream(
+        with self._http.stream(
             "POST",
             f"{self._url}/api/generate",
             json={

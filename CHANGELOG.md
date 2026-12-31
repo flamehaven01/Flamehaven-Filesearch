@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- With `LLM_PROVIDER=ollama` but without the package for it, the server started and every
+  search failed, while `/health` said that all is well. Now `/health` answers 503 and the
+  log names the command that installs it, as with OpenAI and Anthropic:
+  `pip install flamehaven-filesearch[ollama]`.
+
+---
+
 ## [1.12.0] - 2026-12-31
 
 The dashboard is new. It shows which documents are in a store, opens a document at the

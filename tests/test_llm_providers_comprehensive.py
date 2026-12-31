@@ -5,6 +5,7 @@ OllamaProvider tested with a mock HTTP response.
 """
 
 import json
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -305,6 +306,11 @@ class TestAnthropicProvider:
 
 
 class TestOllamaProvider:
+    def test_missing_package_is_named_at_the_start(self, monkeypatch):
+        monkeypatch.setitem(sys.modules, "httpx", None)
+        with pytest.raises(ImportError, match=r"filesearch\[ollama\]"):
+            OllamaProvider(model="gemma4:4b")
+
     def test_provider_name(self):
         p = OllamaProvider(model="gemma4:4b")
         assert "ollama" in p.provider_name

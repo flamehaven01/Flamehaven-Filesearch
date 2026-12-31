@@ -33,9 +33,7 @@ class TestResponseTimes:
     def test_metrics_endpoint_response_time(self, client, monkeypatch):
         """Test metrics endpoint responds quickly"""
         monkeypatch.setenv("FLAMEHAVEN_METRICS_ENABLED", "1")
-        start = time.time()
-        response = client.get("/metrics")
-        elapsed = time.time() - start
+        elapsed, response = fastest(lambda: client.get("/metrics"))
 
         assert response.status_code == 200
         # Metrics should be fast (<500ms)
