@@ -174,7 +174,7 @@ pip install flamehaven-filesearch[parsers]
 # + Image OCR (Pillow + pytesseract; requires Tesseract system binary)
 pip install flamehaven-filesearch[vision]
 
-# + Google Gemini API
+# + A language model: google (Gemini), openai, anthropic or ollama
 pip install flamehaven-filesearch[google]
 
 # + REST API server (FastAPI + uvicorn)
@@ -243,6 +243,8 @@ One environment variable chooses the language model:
 | `openai` | `OPENAI_API_KEY` | OpenAI or any OpenAI-compatible endpoint |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Claude |
 | `openai_compatible` | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | vLLM, LM Studio, Kimi, etc. |
+
+Outside Docker each model needs its own package: `pip install "flamehaven-filesearch[ollama]"`, or `[google]`, `[openai]` (also for `openai_compatible`) or `[anthropic]`. Without `[ollama]` the server starts, but each search ends with "gave no answer". The Docker image contains all of them.
 
 ```bash
 # Gemini (default)

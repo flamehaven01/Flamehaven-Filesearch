@@ -11,6 +11,7 @@ from top to bottom whenever something behaves unexpectedly.
 |---------|------------|------------|
 | `ModuleNotFoundError: flamehaven_filesearch` | Old pip resolver or partially installed extras | `python -m pip install -U pip` then `pip install -e ".[dev,api]"` |
 | `ImportError: No module named 'google'` | `google-genai` extra missing | `pip install flamehaven-filesearch[google]` or set `allow_offline=True` |
+| A search ends with "ollama/... gave no answer", and the log says `No module named 'httpx'` | `ollama` extra missing | `pip install flamehaven-filesearch[ollama]` |
 | `poetry` / `pipx` virtualenv conflicts | PATH still points to global interpreter | Activate the venv explicitly (`source .venv/bin/activate` or `.\.venv\Scripts\Activate`) |
 
 ### Verify installation
