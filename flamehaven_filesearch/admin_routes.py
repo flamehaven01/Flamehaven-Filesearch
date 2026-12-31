@@ -142,7 +142,11 @@ def _find_admin(key: str) -> str:
 
 def _get_admin_user(request: Request) -> str:
     """Extract and validate admin identity from the request Authorization header."""
-    key = _parse_bearer_token(request)
+    return admin_of(request, _parse_bearer_token(request))
+
+
+def admin_of(request: Request, key: str) -> str:
+    """Who manages the server with this key; raises 401 or 403 if nobody does."""
     address = client_address(request)
     refuse_guessing(address, key)
     try:

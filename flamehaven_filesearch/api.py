@@ -57,10 +57,10 @@ from slowapi.util import get_remote_address
 from . import batch_routes
 
 # Import routers
-from .admin_routes import router as admin_router
+from .admin_routes import admin_of, router as admin_router
 from .ws_routes import router as ws_router
 from . import ws_routes as _ws_routes
-from .auth import APIKeyInfo, KeyDatabaseError
+from .auth import APIKeyInfo, KeyDatabaseError, get_key_manager
 from .batch_routes import router as batch_router
 from .cache import get_all_cache_stats, register_search_cache
 from .config import Config
@@ -84,10 +84,12 @@ from .middlewares import (
     get_request_id,
 )
 from .security import (
+    extract_api_key,
     get_current_api_key,
     has_permission,
     is_local_request,
     may_use_store,
+    only_stores,
     optional_api_key,
     require_permission,
     require_store,
@@ -270,6 +272,7 @@ app.include_router(ws_router)
 # Pages of the dashboard up to 1.11.0, and where their content is now
 for _old, _new in {
     "search": "",
+    "upload": "documents.html",
     "landing": "server.html",
     "cache": "server.html",
     "metrics": "server.html",
@@ -339,6 +342,9 @@ class SearchResponse(BaseModel):
     store: Optional[str] = None
     message: Optional[str] = None
     request_id: Optional[str] = None
+    # The parts of the answer with the title and uri of the document that each is
+    # from; absent if a language model wrote the answer
+    passages: Optional[List[dict]] = None
 
     # Phase 2 additions
     refined_query: Optional[str] = None
@@ -1216,7 +1222,7 @@ async def search_get_legacy(
     )
 
 
-def _passage_result(result: dict, request_id: str) -> dict:
+def _checked(result: dict, request_id: str) -> dict:
     if result["status"] == "error":
         code = 404 if "not found" in result["message"] else 400
         raise HTTPException(status_code=code, detail=result["message"])
@@ -1248,7 +1254,7 @@ async def find_passages(
         body.limit,
         body.skip,
     )
-    return _passage_result(result, get_request_id(request))
+    return _checked(result, get_request_id(request))
 
 
 @app.post("/api/passages/confirm", tags=["Search"])
@@ -1273,7 +1279,118 @@ async def confirm_passage(
     )
     if result.get("remembered"):
         _index_changed()
-    return _passage_result(result, get_request_id(request))
+    return _checked(result, get_request_id(request))
+
+
+# Documents
+@app.get("/api/documents", tags=["Documents"])
+@limiter.limit(_SEARCH_RATE)
+async def list_documents(
+    request: Request,
+    store: str = Query(default="default", description="Store name"),
+    find: str = Query(default="", description="Part of the title or path"),
+    limit: int = Query(default=100, ge=1, le=1000),
+    skip: int = Query(default=0, ge=0),
+    api_key: APIKeyInfo = Depends(require_permission("search")),
+):
+    """The documents of a store by title (Rate limited: 100/min)"""
+    require_store(api_key, store)
+    if not searcher:
+        raise ServiceUnavailableError("FileSearch", "Service not initialized")
+    result = await run_in_threadpool(searcher.list_documents, store, find, limit, skip)
+    return _checked(result, get_request_id(request))
+
+
+@app.get("/api/documents/text", tags=["Documents"])
+@limiter.limit(_SEARCH_RATE)
+async def read_document(
+    request: Request,
+    uri: str = Query(..., description="The uri of a document or source"),
+    store: str = Query(default="default", description="Store name"),
+    api_key: APIKeyInfo = Depends(require_permission("search")),
+):
+    """
+    The text that was read from a file, without access keys that stand in it
+    (Rate limited: 100/min)
+    """
+    require_store(api_key, store)
+    if not searcher:
+        raise ServiceUnavailableError("FileSearch", "Service not initialized")
+    result = await run_in_threadpool(searcher.read_document, store, uri)
+    return _checked(result, get_request_id(request))
+
+
+@app.delete("/api/documents", tags=["Documents"])
+@limiter.limit("100/minute")
+async def delete_document(
+    request: Request,
+    uri: str = Query(..., description="The uri of a document"),
+    store: str = Query(default="default", description="Store name"),
+    api_key: APIKeyInfo = Depends(require_permission("stores")),
+):
+    """
+    Delete a document; needs the permission "stores", as deleting a store does
+    (Rate limited: 100/min)
+    """
+    require_store(api_key, store)
+    if not searcher:
+        raise ServiceUnavailableError("FileSearch", "Service not initialized")
+    result = await run_in_threadpool(searcher.delete_document, store, uri)
+    _index_changed()
+    return _checked(result, get_request_id(request))
+
+
+@app.get("/api/me", tags=["Info"])
+@limiter.limit("100/minute")
+async def about_this_key(request: Request, key: str = Depends(extract_api_key)):
+    """
+    What the key of this request may do, and what this server can do
+    (Rate limited: 100/min)
+    """
+    try:
+        admin_of(request, key)
+        # The admin key of the server is in no list of keys and cannot search
+        info = get_key_manager().validate_key(key)
+        admin = True
+    except HTTPException as exc:
+        if exc.status_code != status.HTTP_403_FORBIDDEN:
+            raise
+        info = await get_current_api_key(request, key)
+        admin = False
+    if not searcher:
+        raise ServiceUnavailableError("FileSearch", "Service not initialized")
+
+    if searcher._llm_provider:
+        model = searcher._llm_provider.provider_name
+    elif searcher._use_native_client:
+        model = searcher.config.default_model
+    else:
+        model = None
+    if searcher._use_native_client:
+        documents_in = "google"
+    elif searcher._database:
+        documents_in = "postgres"
+    else:
+        documents_in = "disk" if searcher._persistence else "memory"
+    return {
+        "name": info.name if info else "Admin key of the server",
+        "may": {
+            **{
+                name: bool(info and has_permission(info, name))
+                for name in ("search", "upload", "stores")
+            },
+            "admin": admin,
+        },
+        "only_stores": info and only_stores(info),
+        "server": {
+            "documents_in": documents_in,
+            "model": model,
+            "reads_pictures": searcher.multimodal_processor is not None,
+            "search_by_picture": searcher.config.multimodal_enabled,
+            "max_file_mb": searcher.config.max_file_size_mb,
+        },
+        "request_id": get_request_id(request),
+    }
 
 
 # Store management endpoints
@@ -1348,6 +1465,11 @@ async def list_stores(
         "status": "success",
         "count": len(stores),
         "stores": stores,
+        "documents": (
+            None  # Gemini's own file search does not tell
+            if searcher._use_native_client
+            else {name: searcher.count_documents(name) for name in stores}
+        ),
         "request_id": request_id,
     }
 

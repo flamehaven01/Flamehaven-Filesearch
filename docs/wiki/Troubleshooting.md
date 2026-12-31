@@ -131,7 +131,7 @@ host (e.g., `docker logs`).
 |-------|------------|
 | `ModuleNotFoundError` in container | Rebuild after `pyproject.toml` edits: `docker build --no-cache ...` |
 | Volume permissions | Run `docker run -u $(id -u):$(id -g)` or adjust the owner of the data folder |
-| No numbers in the dashboard | `/metrics` needs an admin key when the browser is not on the computer of the server; with Docker it never counts as local. Enter the key in the dashboard |
+| The dashboard says "Not shown on this computer" for errors | The browser is not on the computer of the server; with Docker it never counts as local. Set `FLAMEHAVEN_METRICS_ENABLED=1` |
 | Health endpoint unreachable | Ensure reverse proxy forwards `/health` without authentication |
 
 ---

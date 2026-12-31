@@ -9,30 +9,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The dashboard is new: five pages in one style, and nothing in them comes from another
-server.
+The dashboard is new. It shows which documents are in a store, opens a document at the
+passage that was found, and shows each key only what it may do.
+
+### Added
+
+- **See, open and delete single documents.** Until now a document could only be removed
+  with its whole store. New addresses: `GET /api/documents`, `GET /api/documents/text` and
+  `DELETE /api/documents`
+  ([API_Reference.md](docs/wiki/API_Reference.md#-documents)).
+- `passages` in the answer of `/api/search`: each passage with its document and headings.
+- `GET /api/me`: what a key may do, and what the server offers.
+- `GET /api/stores` counts the documents of each store, and `GET /api/admin/keys` says when
+  a key expires.
+- An upload says why a file has no text: it is empty, it is a picture and the server does
+  not read pictures, or it is in an old Office format.
 
 ### Changed
 
-- **Five pages instead of six**: Search, Add documents, Stores, Keys, Server. The overview,
-  the cache and the metrics showed the same numbers; they are one page now, *Server*. The
-  addresses of the former pages lead to the new ones, and so do `/admin/dashboard` and
-  `/admin/health-check`.
+- **Four pages instead of six**: Search, Documents, Keys, Server. The addresses of the
+  former pages lead to the new ones, and so do `/admin/dashboard` and `/admin/health-check`.
+- **Search** shows the passages one by one, with the words of the question in bold. The name
+  above a passage opens the document there. When the search is not sure of its answer, the
+  page says so.
+- **Documents** adds files, says for each one that failed why, and warns when the server
+  keeps documents only in memory.
+- **Keys** can limit a key to some stores, to a number of requests a minute, a day and a
+  month, and to a time.
+- **Server** shows only what needs attention: where documents are kept, the connected
+  model, free disk space and errors. The tables of the cache and the raw numbers are gone;
+  programs get them from `/api/metrics` as before.
 - **Works without the internet.** The pages loaded their style, font and icons from three
   other servers and were bare text without them. All of it is part of the package now, and
   the browser is told to refuse anything else (`Content-Security-Policy`).
-- Search shows the passages one by one, with the words of the question in bold, and next to
-  them the documents. When the search is not sure of its answer, the page says so.
-- The upload page shows the result of each file with the reason if it was not read. Its
-  progress bar is gone: the percentages were not measured.
-- A key can be made with the right to manage keys and the server, and used in the browser at
-  once.
 
 ### Fixed
 
 - `http://localhost:8000/dashboard/`, the address in the README, answered 404.
 - The list of stores on the search page needed an admin key when the browser was on another
-  computer. It needs a key with the right `stores` now.
+  computer. Every key sees the stores that it may use now.
+- In a store with `#` in its name, passages were taken for documents of their own.
 
 ---
 

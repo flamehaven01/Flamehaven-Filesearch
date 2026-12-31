@@ -82,7 +82,7 @@ class PassageMixin:
         """All passages of a store; a document too short to have any is one itself."""
         parts = self._bm25_parts[store_name]
         for uri, (doc, _) in self._bm25_counts[store_name].items():
-            if "#" in uri or uri not in parts:
+            if self._is_passage(uri) or uri not in parts:
                 yield doc
 
     def _passage_error(self, store_name: str) -> Optional[Dict[str, Any]]:
@@ -108,7 +108,7 @@ class PassageMixin:
     def _shown(self, store_name: str, passage: Dict[str, Any]) -> Dict[str, Any]:
         """A passage as the caller gets it."""
         title = self._doc_title(passage)
-        if "#" in str(passage.get("uri")):
+        if self._is_passage(str(passage.get("uri"))):
             title = title.rpartition("#")[0]
         shown = {
             "id": _passage_id(passage),
@@ -150,7 +150,7 @@ class PassageMixin:
                 [
                     hit
                     for hit in hits
-                    if "#" in uris[hit["id"]] or uris[hit["id"]] not in parts
+                    if self._is_passage(uris[hit["id"]]) or uris[hit["id"]] not in parts
                 ]
                 for hits in (index.search(text, top_k=len(uris)) for text in refined)
             ]

@@ -261,3 +261,33 @@ def test_failed_renewal_leaves_the_old_vectors(config, tmp_path):
     with pytest.raises(ValueError):
         fs.vector_store.replace_all([("s", [("u", [0.5], {})])])
     assert _count(config, "flamehaven_vectors") == before
+
+
+def test_deleted_document_is_gone_everywhere(config, tmp_path):
+    one, other = _open(config), _open(config)
+    _add(one, tmp_path, "long.txt", LONG)
+    _add(one, tmp_path, "short.txt", "Something about gardens.")
+    assert "long.txt" in _titles(other, "zebras")
+    listed = one.list_documents("s")["documents"]
+    uri = next(d["uri"] for d in listed if d["title"] == "long.txt")
+    assert one.delete_document("s", uri)["status"] == "success"
+    for fs in (one, other, _open(config)):
+        assert [d["title"] for d in fs.list_documents("s")["documents"]] == [
+            "short.txt"
+        ]
+        assert _titles(fs, "zebras", search_mode="semantic") == ["short.txt"]
+    assert _count(config, "flamehaven_docs") == 1
+    assert _count(config, config.vector_postgres_table) == 1
+
+
+def test_document_stays_when_the_database_refuses(config, tmp_path, monkeypatch):
+    fs = _open(config)
+    _add(fs, tmp_path, "a.txt", "One document.")
+    uri = fs.list_documents("s")["documents"][0]["uri"]
+
+    def refuse(*_):
+        raise psycopg.OperationalError("gone")
+
+    monkeypatch.setattr(fs._database, "delete_doc", refuse)
+    assert fs.delete_document("s", uri)["status"] == "error"
+    assert fs.list_documents("s")["total"] == 1

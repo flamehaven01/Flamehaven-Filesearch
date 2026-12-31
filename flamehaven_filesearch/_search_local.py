@@ -102,7 +102,7 @@ class LocalSearchMixin:
         parts: Dict[str, List[Counter]] = defaultdict(list)
         asked: Dict[str, str] = defaultdict(str)  # remembered words of each document
         for uri, (doc, terms) in counts.items():
-            if "#" in uri:
+            if self._is_passage(uri):
                 parts[self._canonical_uri(uri)].append(terms)
             for word in self._doc_metadata(doc).get("asked", []):
                 asked[self._canonical_uri(uri)] += f" {word}"
@@ -205,7 +205,12 @@ class LocalSearchMixin:
         return self._canonical_uri(str(doc.get("uri") or "")).lower()
 
     def _canonical_uri(self, uri: str) -> str:
-        return uri.split("#", 1)[0] if uri else ""
+        """The uri of the document that a passage is from."""
+        store, slash, path = uri.rpartition("/")  # a store can have a "#" in its name
+        return f"{store}{slash}{path.split('#', 1)[0]}"
+
+    def _is_passage(self, uri: str) -> bool:
+        return self._canonical_uri(uri) != uri
 
     def _normalize_lookup_text(self, text: str) -> str:
         terms = self._query_terms(text)
@@ -758,16 +763,22 @@ class LocalSearchMixin:
         self, doc: Dict[str, Any], query: str, width: int = 300
     ) -> str:
         """Return an answer snippet that includes retrieved chunk context when available."""
-        headings = self._doc_headings(doc)
-        heading_label = f"[{' > '.join(headings)}]" if headings else ""
-        context = self._doc_context(doc)
-        content = self._doc_content(doc)
+        return self._in_context(doc, query, self._excerpt(doc, query, width))
 
-        main = self._build_snippet(content, query, width) or textwrap.shorten(
+    def _excerpt(self, doc: Dict[str, Any], query: str, width: int = 300) -> str:
+        """The part of a document or passage that answers best to the query."""
+        content = self._doc_content(doc)
+        return self._build_snippet(content, query, width) or textwrap.shorten(
             " ".join(content.replace("\n", " ").split()),
             width=width,
             placeholder="...",
         )
+
+    def _in_context(self, doc: Dict[str, Any], query: str, main: str) -> str:
+        """The excerpt after its headings and what stands around it."""
+        headings = self._doc_headings(doc)
+        heading_label = f"[{' > '.join(headings)}]" if headings else ""
+        context = self._doc_context(doc)
         context_snippet = ""
         if context:
             context_snippet = self._build_snippet(context, query) or textwrap.shorten(
@@ -890,6 +901,7 @@ class LocalSearchMixin:
             else self._local_store_docs.get(store_name, [])
         )
 
+        passages: List[Dict[str, Any]] = []  # of the answer, filled by _quote
         base = {
             "model": f"local-fallback:{model}",
             "query": query,
@@ -898,6 +910,7 @@ class LocalSearchMixin:
             "temperature": temperature,
             "search_mode": search_mode,
             "vector_backend": vector_backend,
+            "passages": passages,
             "refined_query": intent_info.refined_query if intent_info else None,
             "corrections": intent_info.correction_suggestions if intent_info else None,
             "search_intent": {
@@ -940,7 +953,8 @@ class LocalSearchMixin:
                 for d in exact_docs[: self.config.max_sources]
             ]
             answer = (
-                self._quote(store_name, exact_docs, query) or "Found exact note match."
+                self._quote(store_name, exact_docs, query, passages)
+                or "Found exact note match."
             )
             meta_learner.record(store_name, search_mode, exact_confidence)
             self._run_meta_adapt(store_name, meta_learner)
@@ -991,7 +1005,7 @@ class LocalSearchMixin:
                     sources = self._forge_augment_sources(sources, docs, query)
 
                 answer = (
-                    self._quote(store_name, answer_docs, query)
+                    self._quote(store_name, answer_docs, query, passages)
                     or "Hybrid: BM25+semantic fusion."
                 )
                 meta_learner.record(store_name, search_mode, confidence)
@@ -1032,7 +1046,7 @@ class LocalSearchMixin:
 
         if by_vector:
             answer, sources = self._fallback_sources(
-                store_name, query, search_mode, semantic_results
+                store_name, query, search_mode, semantic_results, passages
             )
         elif not matches:
             backstop_docs = self._lexical_backstop_docs(
@@ -1045,7 +1059,7 @@ class LocalSearchMixin:
                 if exact_note:
                     backstop_docs = exact_note[0]
                 answer = (
-                    self._quote(store_name, backstop_docs, query)
+                    self._quote(store_name, backstop_docs, query, passages)
                     or "Found related content via lexical backstop."
                 )
                 sources = [
@@ -1054,14 +1068,14 @@ class LocalSearchMixin:
                 ]
             else:
                 answer, sources = self._fallback_sources(
-                    store_name, query, search_mode, semantic_results
+                    store_name, query, search_mode, semantic_results, passages
                 )
         else:
             sources = [
                 {"title": doc["title"], "uri": doc["uri"]}
                 for doc, _ in matches[: self.config.max_sources]
             ]
-            answer = self._quote(store_name, [passage for _, passage in matches], query)
+            answer = self._quote(store_name, [p for _, p in matches], query, passages)
 
         first = self._canonical_uri(sources[0]["uri"]) if sources else ""
         exact_first = bool(
@@ -1126,6 +1140,7 @@ class LocalSearchMixin:
         query: str,
         search_mode: str,
         semantic_results: List,
+        passages: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[Tuple[str, List[Dict[str, Any]]]]:
         """Resolve semantic hits to (answer, sources) or None if no docs found."""
         resolved = self._resolve_semantic_docs(
@@ -1138,7 +1153,7 @@ class LocalSearchMixin:
         resolved = self._dedupe_doc_clusters(resolved, max_per_cluster=2)
         if not resolved:
             return None
-        answer = self._quote(store_name, resolved, query) or (
+        answer = self._quote(store_name, resolved, query, passages) or (
             "Found related content via semantic search."
             if search_mode == "semantic"
             else "Found related items based on multimodal similarity."
@@ -1155,11 +1170,12 @@ class LocalSearchMixin:
         query: str,
         search_mode: str,
         semantic_results: Optional[List],
+        passages: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[str, List[Dict[str, Any]]]:
         """Produce sources/answer from the vector hits, if there are any."""
         if search_mode in ("semantic", "multimodal") and semantic_results:
             resolved = self._resolve_semantic_sources(
-                store_name, query, search_mode, semantic_results
+                store_name, query, search_mode, semantic_results, passages
             )
             if resolved:
                 return resolved
@@ -1223,13 +1239,22 @@ class LocalSearchMixin:
             return ""
         return section_text(text, section)
 
-    def _quote(self, store_name: str, docs: List[Dict[str, Any]], query: str) -> str:
-        """The answer without a language model: the first passage and parts of more."""
+    def _quote(
+        self,
+        store_name: str,
+        docs: List[Dict[str, Any]],
+        query: str,
+        passages: Optional[List[Dict[str, Any]]] = None,
+    ) -> str:
+        """The answer without a language model: the first passage and parts of more.
+
+        Args:
+            passages: Gets each part with the document that it is from.
+        """
+        quoted = [self._without_keys(store_name, doc) for doc in docs[:5]]
         excerpts = [
-            self._build_semantic_excerpt(
-                self._without_keys(store_name, doc), query, width=300 if rank else 800
-            )
-            for rank, doc in enumerate(docs[:5])
+            self._excerpt(doc, query, width=300 if rank else 800)
+            for rank, doc in enumerate(quoted)
         ]
         section = self._asked_section(store_name, docs[0], query) if docs else ""
         if section:
@@ -1240,9 +1265,25 @@ class LocalSearchMixin:
             other = self._further_passage(store_name, docs, query)
             if other:
                 other = self._without_keys(store_name, other)
-                excerpts.insert(1, self._build_semantic_excerpt(other, query))
-                del excerpts[5:]
-        return "\n\n".join(excerpt for excerpt in excerpts if excerpt)
+                quoted.insert(1, other)
+                excerpts.insert(1, self._excerpt(other, query))
+        answer = []
+        for i, (doc, text) in enumerate(list(zip(quoted, excerpts))[:5]):
+            whole_section = section and not i
+            answer.append(text if whole_section else self._in_context(doc, query, text))
+            if passages is not None and text:
+                passages.append(self._passage_source(store_name, doc, text))
+        return "\n\n".join(part for part in answer if part)
+
+    def _passage_source(
+        self, store_name: str, passage: Dict[str, Any], text: str
+    ) -> Dict[str, Any]:
+        """A part of the answer with the document that it is from."""
+        uri = self._canonical_uri(str(passage.get("uri") or ""))
+        whole = self._get_doc_by_uri(store_name, uri) or passage
+        source = {"title": self._doc_title(whole), "uri": uri, "text": text}
+        headings = self._doc_headings(passage)
+        return {**source, "headings": headings} if headings else source
 
     def _further_passage(
         self, store_name: str, docs: List[Dict[str, Any]], query: str

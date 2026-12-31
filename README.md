@@ -78,7 +78,7 @@ Operational caveats kept visible in-repo</p>
 | **Access** | API keys with permissions, for all stores or for one; limits and quotas per key; OAuth2/OIDC |
 | **Obsidian vaults** | Frontmatter, aliases, tags, wikilinks, search for a note by its name |
 | **Frameworks** | Adapters for LangChain, LlamaIndex, Haystack, CrewAI |
-| **Dashboard** | Search, upload, stores, keys and usage in the browser |
+| **Dashboard** | Search, open the document at the passage, add and delete documents, give out keys, all in the browser |
 | **Storage** | A folder (SQLite files) or PostgreSQL with pgvector; optional Redis cache |
 
 What changed in each release: [CHANGELOG.md](CHANGELOG.md).

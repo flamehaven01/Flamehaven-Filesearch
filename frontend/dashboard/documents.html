@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="See, add and delete the documents of a store.">
+<title>Documents - FileSearch</title>
+<link rel="icon" href="assets/favicon.svg">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/components.css">
+<link rel="stylesheet" href="assets/filesearch.css">
+<script type="module" src="assets/documents.js"></script>
+</head>
+<body>
+<div class="shell">
+  <div class="rail">
+    <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.11.0</small></a>
+    <nav aria-label="Pages">
+      <a href="./" data-needs="search" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
+      <a href="documents.html" aria-current="page" data-needs="search upload stores" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Documents</a>
+      <a href="keys.html" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
+      <a href="server.html" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
+    </nav>
+    <footer>
+      <p class="who" id="who" hidden></p>
+      <p class="state" role="status">Asking the server</p>
+    </footer>
+  </div>
+
+  <main class="stage">
+    <div class="wrap">
+      <header><h1>Documents</h1></header>
+      <div id="message" role="alert" hidden></div>
+      <div class="page" id="page" hidden>
+        <p class="fh-note" id="kept" hidden><strong>These documents are gone when the server stops.</strong> They are only in its memory. Whoever runs the server can set <code>PERSIST_PATH</code> to a folder; then they stay.</p>
+        <div class="row">
+          <label class="fh-field">Store<select class="fh-input" id="store"></select></label>
+          <button class="fh-button fh-button--secondary" id="new-store" type="button" data-needs="stores" hidden>New store</button>
+          <button class="plain danger" id="delete-store" type="button" data-needs="stores" hidden>Delete store</button>
+        </div>
+        <div id="outcome" role="status" hidden></div>
+        <section class="folder">
+          <div class="folder-tab"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg><h2 id="store-name"></h2></div>
+          <div class="folder-body">
+            <div data-needs="upload" hidden>
+              <label class="drop" id="drop">
+                <svg class="icon" aria-hidden="true"><use href="assets/icons.svg#add"/></svg>
+                <strong id="drop-title">Drop files here, or choose them</strong>
+                <span class="quiet">PDF, Office, HTML, Markdown, LaTeX and other text, up to <span id="max-size"></span> MB each. A file with the name of a document replaces it. <span id="pictures"></span></span>
+                <input id="files" type="file" multiple>
+              </label>
+            </div>
+            <div data-needs="search" hidden>
+              <div class="find" id="find-field" hidden><label class="fh-field">Find a document by its name<input class="fh-input" id="find" type="search" autocomplete="off"></label></div>
+              <table class="fh-table" id="table" hidden>
+                <thead><tr><th scope="col">Document</th><th scope="col">Text</th><th scope="col">Added</th><th scope="col"><span class="unseen">Actions</span></th></tr></thead>
+                <tbody id="documents"></tbody>
+              </table>
+              <div class="foot" id="rest" hidden><p class="quiet" id="shown"></p><button class="fh-button fh-button--secondary" id="more" type="button">Show more</button></div>
+              <p class="empty quiet" id="empty" hidden></p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

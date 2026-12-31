@@ -196,10 +196,12 @@ class TestListKeys:
             1,
             100,
             json.dumps(["search"]),
+            "2026-01-01T00:00:00Z",
         )
         info = APIKeyManager._row_to_key_info(row)
         assert info.id == "kid1"
         assert info.is_active is True
+        assert info.expires_at == "2026-01-01T00:00:00Z"
 
 
 # ---------------------------------------------------------------------------

@@ -14,7 +14,7 @@ import logging
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from fastapi import Depends, HTTPException, Request, status
@@ -247,11 +247,21 @@ def has_permission(api_key: APIKeyInfo, permission: str) -> bool:
 _STORE_PREFIX = "store:"
 
 
-def may_use_store(api_key: APIKeyInfo, store: str) -> bool:
-    """False if the key is limited to stores ("store:NAME") without this one."""
+def only_stores(api_key: APIKeyInfo) -> Optional[List[str]]:
+    """The stores that the key is limited to ("store:NAME"); None: it is not."""
     permissions = api_key.permissions or []
-    names = [p for p in permissions if p.startswith(_STORE_PREFIX)]
-    return not names or "admin" in permissions or _STORE_PREFIX + store in names
+    if "admin" in permissions:
+        return None
+    names = [
+        p[len(_STORE_PREFIX) :] for p in permissions if p.startswith(_STORE_PREFIX)
+    ]
+    return names or None
+
+
+def may_use_store(api_key: APIKeyInfo, store: str) -> bool:
+    """False if the key is limited to stores without this one."""
+    names = only_stores(api_key)
+    return names is None or store in names
 
 
 def require_store(api_key: APIKeyInfo, store: str) -> None:

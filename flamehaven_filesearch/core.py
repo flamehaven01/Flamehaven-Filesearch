@@ -27,6 +27,7 @@ from .multimodal import VisionModal, get_multimodal_processor
 from .persistence import FlamehavenPersistence, VectorFile, get_persistence
 from .storage import MemoryMetadataStore, create_metadata_store
 from .vector_store import create_vector_store
+from ._documents import DocumentMixin
 from ._ingest import IngestMixin
 from ._passages import PassageMixin
 from ._search_local import LocalSearchMixin
@@ -61,7 +62,7 @@ class _SavedVectors:
 
 
 class FlamehavenFileSearch(
-    IngestMixin, LocalSearchMixin, CloudSearchMixin, PassageMixin
+    IngestMixin, LocalSearchMixin, CloudSearchMixin, PassageMixin, DocumentMixin
 ):
     """
     FLAMEHAVEN FileSearch - Open source semantic document search

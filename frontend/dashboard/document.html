@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="The text of one document.">
+<title>Document - FileSearch</title>
+<link rel="icon" href="assets/favicon.svg">
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/components.css">
+<link rel="stylesheet" href="assets/filesearch.css">
+<script type="module" src="assets/document.js"></script>
+</head>
+<body>
+<div class="shell">
+  <div class="rail">
+    <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.11.0</small></a>
+    <nav aria-label="Pages">
+      <a href="./" data-needs="search" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
+      <a href="documents.html" aria-current="page" data-needs="search upload stores" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Documents</a>
+      <a href="keys.html" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
+      <a href="server.html" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
+    </nav>
+    <footer>
+      <p class="who" id="who" hidden></p>
+      <p class="state" role="status">Asking the server</p>
+    </footer>
+  </div>
+
+  <main class="stage">
+    <div class="wrap">
+      <header class="with-action">
+        <div>
+          <h1 id="title">Document</h1>
+          <p class="quiet" id="about"></p>
+        </div>
+        <button class="plain danger" id="delete" type="button" data-needs="stores" hidden>Delete document</button>
+      </header>
+      <div id="message" role="alert" hidden></div>
+      <div class="page" id="page" hidden>
+        <p class="quiet" id="place" role="status" hidden></p>
+        <article class="text" id="text"></article>
+      </div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

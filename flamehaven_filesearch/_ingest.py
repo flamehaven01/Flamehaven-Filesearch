@@ -8,6 +8,7 @@ import os
 import time
 import hashlib
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
@@ -22,6 +23,14 @@ _NOT_SAVED = "Indexed, but not saved to disk: it will be gone after a restart"
 _NO_TEXT = (
     "No text could be read from this file, so only its name can be found. "
     "PDF and Office files need: pip install flamehaven-filesearch[parsers]"
+)
+_NO_TEXT_EMPTY = "The file has no text, so only its name can be found."
+_NO_TEXT_PICTURE = (
+    "Text in pictures is not read, so only the name can be found. "
+    "The server reads it with VISION_ENABLED=true and VISION_PROVIDER=tesseract."
+)
+_NO_TEXT_IN_PICTURE = (
+    "No text was found in this picture, so only its name can be found."
 )
 # Old formats that no parser of [parsers] reads -> the format that one does
 _OLD_OFFICE = {".doc": ".docx", ".xls": ".xlsx", ".ppt": ".pptx"}
@@ -456,6 +465,7 @@ class IngestMixin:
         metadata: Dict[str, Any] = {
             "file_type": ext,
             "file_path": abs_path,
+            "added_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "content_fingerprint": (
                 self._content_fingerprint(
                     getattr(obsidian_note, "body", "")
@@ -561,14 +571,24 @@ class IngestMixin:
             "file": source_path or file_path,
             "size_mb": round(size_mb, 2),
         }
-        if not content and ext not in self._image_extensions():
+        if not content:
             logger.warning("No text extracted from %s", file_path)
-            newer = _OLD_OFFICE.get(ext)
-            result["message"] = _NO_TEXT_OLD.format(newer) if newer else _NO_TEXT
+            result["message"] = self._no_text_notice(file_path, ext)
         # Persist snapshot so the store survives server restarts
         if save:
             self._report_saved(result, self._snapshot_store(store_name))
         return result
+
+    def _no_text_notice(self, file_path: str, ext: str) -> str:
+        """Why only the name of a document can be found."""
+        if not os.path.getsize(file_path):
+            return _NO_TEXT_EMPTY
+        if ext in self._image_extensions() and self.multimodal_processor:
+            return _NO_TEXT_IN_PICTURE
+        if ext in self._image_extensions() | {".tif", ".tiff"}:
+            return _NO_TEXT_PICTURE
+        newer = _OLD_OFFICE.get(ext)
+        return _NO_TEXT_OLD.format(newer) if newer else _NO_TEXT
 
     @staticmethod
     def _report_saved(result: Dict[str, Any], saved: Optional[bool]) -> None:

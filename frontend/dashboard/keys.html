@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Make and revoke access keys.">
+<meta name="description" content="Make access keys, limit them and take them back.">
 <title>Keys - FileSearch</title>
 <link rel="icon" href="assets/favicon.svg">
 <link rel="stylesheet" href="assets/tokens.css">
@@ -16,18 +16,13 @@
   <div class="rail">
     <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.11.0</small></a>
     <nav aria-label="Pages">
-      <a href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
-      <a href="upload.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#add"/></svg>Add documents</a>
-      <a href="stores.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Stores</a>
-      <a href="keys.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
-      <a href="server.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
+      <a href="./" data-needs="search" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
+      <a href="documents.html" data-needs="search upload stores" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Documents</a>
+      <a href="keys.html" aria-current="page" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
+      <a href="server.html" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
     </nav>
     <footer>
-      <details class="access">
-        <summary>Access key<span id="access-state"></span></summary>
-        <input class="fh-input" id="access-key" type="password" autocomplete="off" aria-label="Access key">
-        <p class="quiet">Kept in this browser. New keys are made on the page <a href="keys.html">Keys</a>.</p>
-      </details>
+      <p class="who" id="who" hidden></p>
       <p class="state" role="status">Asking the server</p>
     </footer>
   </div>
@@ -36,31 +31,58 @@
     <div class="wrap">
       <header>
         <h1 id="title">Keys</h1>
-        <p>Every person or program gets a key of its own, so that you can take back one without touching the others. This page needs the admin key of the server, or a key that may manage it.</p>
+        <p>Give every person or program a key of its own. You can then take back one without touching the others.</p>
       </header>
       <div id="message" role="alert" hidden></div>
-      <section class="new-key" id="new-key" hidden>
-        <h2>Copy this key now. It is not shown again.</h2>
-        <code id="new-key-text"></code>
-        <div class="row">
-          <button class="fh-button" id="copy" type="button">Copy key</button>
-          <button class="fh-button fh-button--secondary" id="use" type="button">Use it in this browser</button>
-        </div>
-      </section>
-      <form class="block" id="create">
-        <div class="row">
-          <label class="fh-field">Who or what is the new key for?<input class="fh-input" id="name" autocomplete="off" required></label>
-          <button class="fh-button">Make key</button>
-        </div>
-        <label class="check"><input type="checkbox" id="admin">May also manage keys and the server</label>
-      </form>
-      <section class="block" id="list" hidden>
-        <label class="fh-field" id="filter-field" hidden>Find a key<input class="fh-input" id="filter" type="search"></label>
-        <div class="fh-table-frame"><table class="fh-table">
-          <thead><tr><th scope="col">Name</th><th scope="col">May</th><th scope="col">Limit</th><th scope="col">Made</th><th scope="col">Last used</th><th scope="col"></th></tr></thead>
-          <tbody id="keys"></tbody>
-        </table></div>
-      </section>
+      <div class="page" id="page" hidden>
+        <section class="new-key" id="new-key" hidden>
+          <h2>Copy this key now. It is not shown again.</h2>
+          <code id="new-key-text"></code>
+          <div class="row">
+            <button class="fh-button" id="copy" type="button">Copy key</button>
+            <button class="fh-button fh-button--secondary" id="use" type="button">Use it in this browser</button>
+          </div>
+        </section>
+        <details class="sheet" id="make">
+          <summary>Make a key</summary>
+          <form class="block" id="create">
+            <label class="fh-field">Who or what is it for?<input class="fh-input" id="name" autocomplete="off" maxlength="100" required></label>
+            <fieldset class="checks">
+              <legend>What may it do?</legend>
+              <label class="check"><input type="checkbox" name="may" value="search" checked>Search and read documents</label>
+              <label class="check"><input type="checkbox" name="may" value="upload" checked>Add documents</label>
+              <label class="check"><input type="checkbox" name="may" value="stores">Make stores, delete stores and documents</label>
+              <label class="check"><input type="checkbox" name="may" value="admin">Everything, also manage keys and the server</label>
+            </fieldset>
+            <div class="row">
+              <label class="fh-field">Only in these stores<input class="fh-input" id="only" autocomplete="off" placeholder="all stores" aria-describedby="only-help"></label>
+              <label class="fh-field">Expires
+                <select class="fh-input" id="days">
+                  <option value="">never</option>
+                  <option value="1">in a day</option>
+                  <option value="7">in 7 days</option>
+                  <option value="30">in 30 days</option>
+                  <option value="90">in 90 days</option>
+                  <option value="365">in a year</option>
+                </select>
+              </label>
+              <label class="fh-field">Requests a minute, at most<input class="fh-input" id="rate" type="number" min="1" value="100" required></label>
+            </div>
+            <p class="quiet" id="only-help">Separate the names of stores with commas.</p>
+            <div><button class="fh-button">Make key</button></div>
+          </form>
+        </details>
+        <section class="block" id="list" hidden>
+          <div class="row">
+            <label class="fh-field" id="filter-field" hidden>Find a key<input class="fh-input" id="filter" type="search" autocomplete="off"></label>
+            <label class="check" id="old-field" hidden><input type="checkbox" id="old"><span id="old-label"></span></label>
+          </div>
+          <div class="fh-table-frame"><table class="fh-table">
+            <thead><tr><th scope="col">Key</th><th scope="col">May</th><th scope="col">Expires</th><th scope="col">Last used</th><th scope="col">Requests, 30 days</th><th scope="col"><span class="unseen">Actions</span></th></tr></thead>
+            <tbody id="keys"></tbody>
+          </table></div>
+        </section>
+      </div>
     </div>
   </main>
 </div>

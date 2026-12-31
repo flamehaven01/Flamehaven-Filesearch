@@ -249,6 +249,16 @@ class PostgresMetadataStore(MetadataStore):
             ).fetchall()
         return [row[0] for row in rows]
 
+    def delete_doc(self, store_name: str, uri: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                f"""
+                DELETE FROM {self._schema}.flamehaven_docs
+                WHERE store_name = %s AND md5(uri) = md5(%s)
+                """,
+                (store_name, uri),
+            )
+
     def delete_store(self, name: str) -> None:
         with self._connect() as conn:
             conn.execute(

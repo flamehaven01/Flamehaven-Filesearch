@@ -62,6 +62,7 @@ class APIKeyInfo:
         is_active: bool,
         rate_limit_per_minute: int,
         permissions: List[str],
+        expires_at: Optional[str] = None,
     ):
         self.id = key_id
         self.name = name
@@ -71,6 +72,7 @@ class APIKeyInfo:
         self.is_active = is_active
         self.rate_limit_per_minute = rate_limit_per_minute
         self.permissions = permissions
+        self.expires_at = expires_at
 
     def to_dict(self) -> dict:
         """Convert to dict (safe for API responses)"""
@@ -83,6 +85,7 @@ class APIKeyInfo:
             "is_active": self.is_active,
             "rate_limit_per_minute": self.rate_limit_per_minute,
             "permissions": self.permissions,
+            "expires_at": self.expires_at,
         }
 
 
@@ -294,6 +297,7 @@ class APIKeyManager:
                         is_active,
                         rate_limit,
                         perms_json,
+                        expires_at,
                     )
                 )
 
@@ -358,9 +362,17 @@ class APIKeyManager:
     @staticmethod
     def _row_to_key_info(row: tuple) -> "APIKeyInfo":
         """Convert a DB row from list_keys query to an APIKeyInfo instance."""
-        key_id, name, user, created_at, last_used, is_active, rate_limit, perms_json = (
-            row
-        )
+        (
+            key_id,
+            name,
+            user,
+            created_at,
+            last_used,
+            is_active,
+            rate_limit,
+            perms_json,
+            expires_at,
+        ) = row
         return APIKeyInfo(
             key_id=key_id,
             name=encryption_service.decrypt(name) or name,
@@ -370,6 +382,7 @@ class APIKeyManager:
             is_active=bool(is_active),
             rate_limit_per_minute=rate_limit,
             permissions=APIKeyManager._decode_permissions(perms_json),
+            expires_at=expires_at,
         )
 
     def list_keys(self, user_id: str) -> List[APIKeyInfo]:
@@ -380,7 +393,7 @@ class APIKeyManager:
                 cursor.execute(
                     """
                     SELECT id, name, user_id, created_at, last_used, is_active,
-                           rate_limit_per_minute, permissions
+                           rate_limit_per_minute, permissions, expires_at
                     FROM api_keys
                     ORDER BY created_at DESC
                     """

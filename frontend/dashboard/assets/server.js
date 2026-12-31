@@ -1,113 +1,79 @@
-import { $, api, ask, el, fail } from "./common.js";
+import { $, api, ask, count, el, enter, fail, say } from "./common.js";
 
-const EVERY = 30000; // milliseconds between two measurements
+const EVERY = 30000; // milliseconds between two looks at the server
 
-function rows(body, lines) {
-  $(body).replaceChildren(...lines.map(([name, value, meaning, wrong]) => el("tr", {},
-    el("td", { textContent: name }),
-    el("td", { className: `fh-number${wrong ? " wrong" : ""}`, textContent: value ?? "not measured" }),
-    el("td", { textContent: meaning }))));
+const DOCUMENTS = {
+  memory: ["Only in memory", "All documents are gone when the server stops. Start it with PERSIST_PATH set to a folder to keep them.", true],
+  disk: ["Saved to disk", "They are there again after a restart."],
+  postgres: ["Saved in PostgreSQL", "They are there again after a restart, and other servers with the same database see them."],
+  google: ["Held by Google", "The server uses the file search of Gemini."],
+};
+
+const answers = ({ model }) => (model
+  ? [`Written by ${model}`, "The passages that fit a question are sent to it."]
+  : ["Passages from the documents", "No language model is connected. Set LLM_PROVIDER to have answers written; the search works without."]);
+
+function disk(system) {
+  if (system?.disk_free_gb == null) return ["Not measured", "The operating system did not tell."];
+  const full = system.disk_free_gb < 1 || system.disk_percent > 95;
+  return [`${system.disk_free_gb.toLocaleString("en", { maximumFractionDigits: 0 })} GB free`,
+    full ? "Documents cannot be saved when it is full. Free some space." : "On the disk that the server runs from.", full];
 }
 
-const percent = (value) => (value == null ? null : `${value.toFixed(1)} %`);
-const number = (value) => value?.toLocaleString("en");
-
-function showLoad({ prometheus: p, system }, health) {
-  $("#title").textContent = health.status === "healthy" ? `Running for ${health.uptime_formatted}` : "The server is not ready";
-  $("#updated").textContent = `Version ${health.version}, measured at ${new Date().toLocaleTimeString("en-GB")}`;
-  rows("#load", [
-    ["Requests", number(p?.requests_last_60s), "in the last minute, this page included"],
-    ["Errors", number(p?.errors_last_60s), "in the last minute", p?.errors_last_60s > 0],
-    ["Processor", percent(system?.cpu_percent), "in use on the whole computer"],
-    ["Memory", percent(system?.memory_percent), "in use on the whole computer"],
-    ["Disk", percent(system?.disk_percent), "full, on the disk of the server"],
-  ]);
+function errors(metrics) {
+  if (!metrics) return ["Not shown on this computer", "From another computer this needs FLAMEHAVEN_METRICS_ENABLED=1."];
+  const { errors_last_300s: now, errors_total: all } = metrics.prometheus;
+  if (!all) return ["None", "Since the server was started."];
+  return [now ? `${count(now, "error")} in the last 5 minutes` : "None in the last 5 minutes",
+    `${count(all, "error")} since the start. The log of the server has the reasons.`, now > 0];
 }
 
-function showCache({ prometheus: p, cache }) {
-  const kept = cache?.search_cache || {};
-  const [hits, misses] = [p?.cache_hits_total, p?.cache_misses_total];
-  rows("#cache", [
-    ["Answered from memory", number(hits), "questions since the start of the server"],
-    ["Searched", number(misses), "questions since the start of the server"],
-    ["Share from memory", hits + misses ? percent((100 * hits) / (hits + misses)) : "no questions yet", "higher means less work"],
-    ["Kept now", number(kept.current_size), kept.max_size ? `answers, at most ${number(kept.max_size)}` : "answers"],
-    ["Kept for", kept.ttl_seconds && `${number(kept.ttl_seconds)} s`, kept.backend === "redis" ? "in Redis" : "in the memory of the server"],
-  ]);
-}
-
-function showVectors({ config }) {
-  const postgres = config?.vector_backend === "postgres";
-  $("#vector-actions").hidden = !postgres;
-  $("#vector-note").textContent = postgres
-    ? "The vectors are in PostgreSQL. Search is slower while the index is built again."
-    : "The vectors are in the memory of the server, so there is nothing to look after. This changes with VECTOR_BACKEND=postgres.";
-}
-
-async function showUsage() {
+let me;
+async function look() {
+  let health;
   try {
-    const usage = await api("/api/admin/usage/detailed?hours=720");
-    const [address, calls] = usage.top_endpoints?.[0] || [];
-    rows("#usage", [
-      ["Requests", number(usage.total_requests), "all keys together"],
-      ["Answered", percent(usage.success_rate), "the rest was refused or failed"],
-      ["Time for one", usage.avg_duration_ms == null ? null : `${usage.avg_duration_ms.toFixed(0)} ms`, "average"],
-      ["Data", usage.total_bytes == null ? null : `${(usage.total_bytes / 1e6).toFixed(1)} MB`, "sent and received"],
-      ["Tokens", number(usage.total_tokens), "estimated"],
-      ...(address ? [["Used most", number(calls), `requests to ${address}`]] : []),
-    ]);
+    health = await api("/health");
   } catch (error) {
-    $("#usage").replaceChildren(el("tr", {}, el("td", { colSpan: 3, className: "quiet", textContent: error.message })));
+    $("#title").textContent = "The server does not answer";
+    return fail($("#message"), "The state could not be read", error);
   }
+  const metrics = await api("/api/metrics").catch(() => null);
+  $("#title").textContent = `Running for ${health.uptime_formatted}`;
+  $("#about").textContent = `Version ${health.version}`;
+  const lines = { Documents: DOCUMENTS[me.server.documents_in], Answers: answers(me.server), Disk: disk(health.system), Errors: errors(metrics) };
+  $("#states").replaceChildren(...Object.entries(lines).map(([name, [state, meaning, wrong]]) => el("div", {},
+    el("dt", { textContent: name }),
+    el("dd", {}, el("strong", { className: wrong ? "wrong" : "", textContent: state }), el("span", { textContent: meaning })))));
+  $("#vectors").hidden = metrics?.config?.vector_backend !== "postgres";
 }
 
-async function measure() {
-  $("#refresh").disabled = true;
-  try {
-    const health = await api("/health");
-    $("#health-raw").textContent = JSON.stringify(health, null, 2);
-    const metrics = await api("/metrics");
-    $("#metrics-raw").textContent = JSON.stringify(metrics, null, 2);
-    showLoad(metrics, health);
-    showCache(metrics);
-    showVectors(metrics);
-    $("#message").hidden = true;
-    await showUsage();
-  } catch (error) {
-    fail($("#message"), "The server could not be measured", error);
-  } finally {
-    $("#refresh").disabled = false;
-  }
+function action(button, { title, text, yes, address, done, failed }) {
+  $(button).addEventListener("click", async () => {
+    if (!(await ask(title, text, yes))) return;
+    $(button).disabled = true;
+    try {
+      await api(address, { method: "POST" });
+      say($("#message"), done);
+    } catch (error) {
+      fail($("#message"), failed, error);
+    } finally {
+      $(button).disabled = false;
+    }
+  });
 }
 
-async function vectors(path, method) {
-  const result = $("#vector-result");
-  result.hidden = false;
-  result.textContent = "Running";
-  try {
-    result.textContent = JSON.stringify(await api(path, { method }), null, 2);
-  } catch (error) {
-    result.textContent = error.message;
-  }
-}
-
-$("#refresh").addEventListener("click", measure);
-$("#flush").addEventListener("click", async () => {
-  if (!(await ask("Forget all kept answers?", "The next question of each kind is searched again. Documents are not touched.", "Forget answers"))) return;
-  try {
-    await api("/api/admin/cache/flush", { method: "POST" });
-    await measure();
-    $("#cache-status").textContent = "Forgotten. New answers are kept from now on.";
-  } catch (error) {
-    fail($("#message"), "The kept answers are still there", error);
-  }
+me = await enter("admin");
+await look();
+setInterval(look, EVERY);
+action("#flush", {
+  title: "Forget all kept answers?", text: "The next time a question is asked, it is searched again. Documents are not touched.",
+  yes: "Forget answers", address: "/api/admin/cache/flush", done: "The kept answers are forgotten.", failed: "The kept answers are still there",
 });
-$("#vector-stats").addEventListener("click", () => vectors("/api/admin/vector/stats", "GET"));
-$("#vector-reindex").addEventListener("click", async () => {
-  if (await ask("Build the vector index again?", "Search is slower until it is done.", "Build index")) vectors("/api/admin/vector/reindex", "POST");
+action("#vacuum", {
+  title: "Clean up the vector table?", text: "This runs VACUUM ANALYZE in PostgreSQL. Searching goes on meanwhile.",
+  yes: "Clean up", address: "/api/admin/vector/vacuum", done: "The table is cleaned up.", failed: "The table was not cleaned up",
 });
-$("#vector-vacuum").addEventListener("click", async () => {
-  if (await ask("Clean up the vector table?", "This runs VACUUM ANALYZE in PostgreSQL.", "Clean up")) vectors("/api/admin/vector/vacuum", "POST");
+action("#reindex", {
+  title: "Build the vector index again?", text: "Search is slower until it is done.",
+  yes: "Build index", address: "/api/admin/vector/reindex", done: "The index is built again.", failed: "The index was not built again",
 });
-measure();
-setInterval(measure, EVERY);

@@ -106,6 +106,9 @@ PostgreSQL vector backend when `VECTOR_BACKEND=postgres`.
   "sources": [
     { "title": "audit_report.pdf", "uri": "local://docs/..." }
   ],
+  "passages": [
+    { "title": "audit_report.pdf", "uri": "local://docs/...", "text": "..." }
+  ],
   "refined_query": "SR9 resonance and DI2 capsule integrity check",
   "search_mode": "hybrid",
   "vector_backend": "auto",
@@ -130,6 +133,11 @@ values can be compared. Not present in answers of Gemini's own file search.
 characters) and up to four more of 300 characters, each after an empty line. The second
 one is the next best passage of the first source, if it has another one with words of
 the question (since v1.11.0); the others come from the next sources.
+
+`passages` — the parts of such an `answer` in the same order, each with the `title` and
+`uri` of its document and, if the document has them, the `headings` above it. The `uri`
+opens the document with `GET /api/documents/text`. Not present when a language model
+wrote the answer.
 
 `answer` has no images, and no links to addresses that stand neither in the documents nor
 in the question; an unknown bare address is replaced by `[link removed]`. Access keys of
@@ -250,7 +258,8 @@ limits the sources of each query (1-10, never more than `MAX_SOURCES`).
 
 ## 🗂️ Store Management
 
-All store endpoints require a valid API key (`stores` permission).
+Making and deleting stores needs the permission `stores`. Every key may list the stores
+that it may use.
 
 ### `POST /api/stores`
 
@@ -273,14 +282,16 @@ Create a new named store.
 
 ### `GET /api/stores`
 
-List all stores.
+List all stores. `documents` has the number of documents in each; it is `null` with
+Gemini's own file search.
 
 **Response:**
 ```json
 {
   "status": "success",
   "count": 2,
-  "stores": { "default": "stores/default", "my-project": "stores/my-project" }
+  "stores": { "default": "stores/default", "my-project": "stores/my-project" },
+  "documents": { "default": 12, "my-project": 3 }
 }
 ```
 
@@ -290,7 +301,57 @@ Delete a store and all its indexed content.
 
 **Response:** `{ "status": "success" }`
 
-> **Dashboard:** the page **Stores** makes, lists and deletes stores.
+---
+
+## 📄 Documents
+
+Not available with Gemini's own file search.
+
+### `GET /api/documents`
+
+The documents of a `store` by title. Permission `search`. `find` keeps those with this
+text in their title or path; `limit` (1 to 1000, default 100) and `skip` get them in
+parts, `total` counts all of them.
+
+```json
+{
+  "status": "success",
+  "store": "default",
+  "total": 1,
+  "documents": [
+    {
+      "title": "guide.md",
+      "uri": "local://default/docs%2Fguide.md",
+      "path": "docs/guide.md",
+      "characters": 5120,
+      "added_at": "2026-12-31T09:00:00+00:00"
+    }
+  ],
+  "request_id": "..."
+}
+```
+
+`characters` is 0 when no text could be read from the file: only its name is found then.
+`added_at` is `null` for documents that were added before it was recorded.
+
+### `GET /api/documents/text`
+
+One document, by `store` and `uri`: the fields above and its `text`, as the search reads
+it. Access keys in it are replaced as in answers. Permission `search`.
+
+### `DELETE /api/documents`
+
+Deletes one document, by `store` and `uri`, from the index and from the disk or the
+database. Permission `stores`.
+
+### `GET /api/me`
+
+What the key of the request may do (`may`), the stores it is limited to (`only_stores`,
+`null` for all) and what the server offers: where documents are kept (`documents_in`:
+`memory`, `disk`, `postgres` or `google`), the connected language `model` or `null`,
+`reads_pictures`, `search_by_picture` and `max_file_mb`. Every key may ask.
+
+> **Dashboard:** the page **Documents** lists, opens, adds and deletes documents, and makes and deletes stores.
 
 ---
 
@@ -364,7 +425,7 @@ Rebuilds the HNSW vector index. Causes brief query degradation during rebuild. P
 
 Runs `VACUUM ANALYZE` on the vector table. Recommended after bulk deletes or large ingestion runs.
 
-> **Dashboard:** the page **Server** shows the usage of the last 30 days and, with PostgreSQL, the three vector operations.
+> **Dashboard:** the page **Keys** shows the requests of each key and sets its limits. The page **Server** cleans up and rebuilds the vector table of PostgreSQL.
 
 ---
 

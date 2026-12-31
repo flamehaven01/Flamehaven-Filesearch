@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="State, load and cache of the server.">
+<meta name="description" content="Whether the server works and what needs attention.">
 <title>Server - FileSearch</title>
 <link rel="icon" href="assets/favicon.svg">
 <link rel="stylesheet" href="assets/tokens.css">
@@ -16,63 +16,41 @@
   <div class="rail">
     <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.11.0</small></a>
     <nav aria-label="Pages">
-      <a href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
-      <a href="upload.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#add"/></svg>Add documents</a>
-      <a href="stores.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Stores</a>
-      <a href="keys.html"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
-      <a href="server.html" aria-current="page"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
+      <a href="./" data-needs="search" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
+      <a href="documents.html" data-needs="search upload stores" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Documents</a>
+      <a href="keys.html" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
+      <a href="server.html" aria-current="page" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
     </nav>
     <footer>
-      <details class="access">
-        <summary>Access key<span id="access-state"></span></summary>
-        <input class="fh-input" id="access-key" type="password" autocomplete="off" aria-label="Access key">
-        <p class="quiet">Kept in this browser. New keys are made on the page <a href="keys.html">Keys</a>.</p>
-      </details>
+      <p class="who" id="who" hidden></p>
       <p class="state" role="status">Asking the server</p>
     </footer>
   </div>
 
   <main class="stage">
     <div class="wrap">
-      <header class="with-action">
-        <div>
-          <h1 id="title">Server</h1>
-          <p class="quiet" id="updated" role="status"></p>
-        </div>
-        <button class="fh-button fh-button--secondary" id="refresh" type="button">Measure again</button>
+      <header>
+        <h1 id="title">Server</h1>
+        <p class="quiet" id="about"></p>
       </header>
       <div id="message" role="alert" hidden></div>
-      <div class="fh-table-frame"><table class="fh-table measures"><caption>Load</caption><tbody id="load"></tbody></table></div>
-      <section class="block">
-        <div class="fh-table-frame">
-          <table class="fh-table measures"><caption>Answers kept for repeated questions</caption><tbody id="cache"></tbody></table>
-          <div class="foot">
-            <p class="quiet" id="cache-status" role="status">Empty it if an old answer keeps coming back.</p>
-            <button class="fh-button fh-button--secondary" id="flush" type="button">Forget kept answers</button>
+      <div class="page" id="page" hidden>
+        <dl class="states" id="states"></dl>
+        <section class="block">
+          <h2>When an old answer keeps coming back</h2>
+          <p class="quiet">An answer is kept for a while in case the same question comes again. All are forgotten by themselves when a document changes.</p>
+          <div class="row"><button class="fh-button fh-button--secondary" id="flush" type="button">Forget kept answers</button></div>
+        </section>
+        <section class="block" id="vectors" hidden>
+          <h2>Vector table in PostgreSQL</h2>
+          <p class="quiet">Clean it up after many documents were deleted. Build the index again if searching has become slow.</p>
+          <div class="row">
+            <button class="fh-button fh-button--secondary" type="button" id="vacuum">Clean up table</button>
+            <button class="fh-button fh-button--secondary" type="button" id="reindex">Build index again</button>
           </div>
-        </div>
-      </section>
-      <div class="fh-table-frame"><table class="fh-table measures"><caption>Requests with keys, last 30 days</caption><tbody id="usage"></tbody></table></div>
-      <section class="block">
-        <h2>Vector index</h2>
-        <p class="quiet" id="vector-note"></p>
-        <div class="row" id="vector-actions" hidden>
-          <button class="fh-button fh-button--secondary" type="button" id="vector-stats">Show state</button>
-          <button class="fh-button fh-button--secondary" type="button" id="vector-reindex">Build index again</button>
-          <button class="fh-button fh-button--secondary" type="button" id="vector-vacuum">Clean up table</button>
-        </div>
-        <pre class="fh-code" id="vector-result" hidden></pre>
-      </section>
-      <details class="more">
-        <summary>Full answers of the server</summary>
-        <div class="block">
-          <p class="quiet">For Prometheus or Grafana, read <a href="/prometheus" target="_blank" rel="noopener">/prometheus</a>. It needs <code>FLAMEHAVEN_METRICS_ENABLED=1</code>. All other addresses are listed in the <a href="/docs" target="_blank" rel="noopener">API reference</a>.</p>
-          <h3>GET /metrics</h3>
-          <pre class="fh-code" id="metrics-raw"></pre>
-          <h3>GET /health</h3>
-          <pre class="fh-code" id="health-raw"></pre>
-        </div>
-      </details>
+        </section>
+        <p class="quiet">For programs: <a href="/docs" target="_blank" rel="noopener">all addresses of this server</a>.</p>
+      </div>
     </div>
   </main>
 </div>

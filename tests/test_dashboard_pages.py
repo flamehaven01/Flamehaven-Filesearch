@@ -29,6 +29,7 @@ def test_the_address_in_the_readme_opens_the_search(client):
     "old, new",
     [
         ("/dashboard/search.html", "/dashboard/"),
+        ("/dashboard/upload.html", "/dashboard/documents.html"),
         ("/dashboard/landing.html", "/dashboard/server.html"),
         ("/dashboard/cache.html", "/dashboard/server.html"),
         ("/dashboard/metrics.html", "/dashboard/server.html"),
