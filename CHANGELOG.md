@@ -7,10 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.12.0] - 2026-12-31
 
 The dashboard is new. It shows which documents are in a store, opens a document at the
 passage that was found, and shows each key only what it may do.
+
+### Upgrade notes
+
+- **A key with the permission `search` can now open whole documents**, not only find
+  passages in them, in the stores that it may use. Limit keys with `store:NAME` if
+  somebody should not read everything.
+- A key with the permission `stores` can now delete single documents. It could already
+  delete whole stores.
+- Nothing needs to be uploaded again; stored documents and vectors do not change.
+  Documents from before have no date in the list.
 
 ### Added
 

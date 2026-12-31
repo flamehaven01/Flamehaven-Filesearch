@@ -314,7 +314,7 @@ Measured on one Windows PC with 8 processors, with the built-in vectors and with
 | Add a small file to 214 real documents | 2,349 ms (v1.7.0) | 43 ms |
 | Attacks stopped, of 28 | 0 | 28 |
 
-v1.10.0 and v1.11.0 find the right document exactly as often as v1.9.0 and stop the same 28 attacks. Their speed was not measured again.
+v1.10.0, v1.11.0 and v1.12.0 find the right document exactly as often as v1.9.0 and stop the same 28 attacks. Their speed was not measured again.
 
 **The search matches words**, not meanings. [Your own synonyms](docs/wiki/Hybrid_Search.md#your-own-synonyms) can name other words for the same thing. On 15 kinds of text (116 documents, 395 questions), v1.9.0 `hybrid` showed the right passage for 89% of the questions asked in the words of the document, 28% of those in other words, and 20% of those about a meaning the text does not state ([details](docs/wiki/Benchmarks.md#fifteen-kinds-of-text)).
 
@@ -394,7 +394,7 @@ Documents are text from strangers, and a language model may follow what is writt
 
 Around it: API keys for single stores, a stop after 20 wrong keys per minute, size limits before a body is read, security headers, a log with request numbers.
 
-`python benchmarks/run.py attacks` runs 28 attacks against a real server: v1.6.5 stops none of them, v1.11.0 stops all. That is no proof of safety. A model can still be persuaded by text that everybody can see, so check answers that matter. Limits, and how to report a problem: [SECURITY.md](SECURITY.md).
+`python benchmarks/run.py attacks` runs 28 attacks against a real server: v1.6.5 stops none of them, v1.12.0 stops all. That is no proof of safety. A model can still be persuaded by text that everybody can see, so check answers that matter. Limits, and how to report a problem: [SECURITY.md](SECURITY.md).
 
 Use HTTPS (nginx, Traefik) and a random admin key:
 

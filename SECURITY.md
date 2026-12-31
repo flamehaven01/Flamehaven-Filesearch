@@ -27,7 +27,7 @@ A language model can follow instructions that stand in a document. Four gates st
 
 ### People with a key
 
-- Permissions `search`, `upload`, `stores`, `admin`; a key without the permission gets HTTP 403.
+- Permissions `search`, `upload`, `stores`, `admin`; a key without the permission gets HTTP 403. `search` also opens whole documents, not only passages (since v1.12.0).
 - `store:NAME` limits a key to that store, in all routes and over the WebSocket. Several are possible. A key without any `store:` may use all stores, and so may `admin`. OAuth tokens: scope `filesearch:store:NAME`.
 - A limit per minute for each key, and daily and monthly quotas.
 - Keys can expire and be revoked. Only their hash is stored.

@@ -22,7 +22,7 @@ observable environment. Adjust to match your infrastructure.
 ## 2. Docker Deployment
 
 ```bash
-docker build -t flamehaven-filesearch:1.11.0 .
+docker build -t flamehaven-filesearch:1.12.0 .
 
 docker run -d --name flamehaven \
   -p 8000:8000 \
@@ -31,7 +31,7 @@ docker run -d --name flamehaven \
   -e DEFAULT_MODEL=gemini-2.5-flash \
   -e ENVIRONMENT=production \
   -v /srv/flamehaven/data:/app/data \
-  flamehaven-filesearch:1.11.0
+  flamehaven-filesearch:1.12.0
 ```
 
 **Tips**
@@ -181,7 +181,8 @@ VISION_PROVIDER=auto
 ## 9. Security Hardening
 
 - What the server does itself, and what it does not: [SECURITY.md](../../SECURITY.md).
-- Give each person or program its own key, limited with `store:NAME`.
+- Give each person or program its own key, limited with `store:NAME`. The permission
+  `search` also lets it open every document of these stores.
 - Run container as non-root (`docker run --user 1000`, with a data folder of that user).
 - Enable `ufw`/`iptables` to allow ingress only on 80/443.
 - Add WAF rules for `/api/upload/*`.
