@@ -472,7 +472,7 @@ def _create_default_store(fs: "FlamehavenFileSearch") -> None:
 def _init_searcher(config: Config) -> "Optional[FlamehavenFileSearch]":
     """Create FlamehavenFileSearch, seed the default store, and wire sub-routers."""
     try:
-        fs = FlamehavenFileSearch(config=config, allow_offline=True)
+        fs = FlamehavenFileSearch(config=config, keep_documents_here=True)
         logger.info("FLAMEHAVEN FileSearch v%s initialized successfully", _VERSION)
         if not config.persist_path:
             logger.warning(
@@ -611,10 +611,8 @@ async def health_check(request: Request, response: Response):
     llm_provider = searcher.config.llm_provider if searcher else None
     if searcher and searcher._use_provider_rag and searcher._llm_provider:
         llm_model = searcher._llm_provider.provider_name
-    elif searcher:
-        llm_model = searcher.config.default_model
     else:
-        llm_model = None
+        llm_model = None  # answers are passages
 
     return {
         "status": "healthy" if searcher else "unhealthy",

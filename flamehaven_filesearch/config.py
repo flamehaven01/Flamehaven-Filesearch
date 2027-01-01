@@ -53,7 +53,7 @@ class Config:
     max_request_size_mb: int = 500  # all files of one upload together
     failed_keys_per_minute: int = 20  # per address
     upload_timeout_sec: int = 60
-    default_model: str = "gemini-2.5-flash"
+    default_model: str = "gemini-3.5-flash-lite"
     max_output_tokens: int = 1024
     temperature: float = 0.5
     max_sources: int = 5
@@ -116,7 +116,7 @@ class Config:
     # Embedding provider (P3 patch)
     # "dsp" (default, zero-dep) | "ollama" (neural quality)
     embedding_provider: str = "dsp"
-    ollama_embedding_model: str = "nomic-embed-text"
+    ollama_embedding_model: str = "embeddinggemma"
 
     # Query expansion (non-neural DSP recall lever) — opt-in, off by default.
     # Path to a JSON {term: [synonyms]} map. Empty => feature is a no-op.
@@ -324,7 +324,7 @@ class Config:
             max_request_size_mb=int(os.getenv("MAX_REQUEST_SIZE_MB", "500")),
             failed_keys_per_minute=int(os.getenv("FAILED_KEYS_PER_MINUTE", "20")),
             upload_timeout_sec=int(os.getenv("UPLOAD_TIMEOUT_SEC", "60")),
-            default_model=os.getenv("DEFAULT_MODEL", "gemini-2.5-flash"),
+            default_model=os.getenv("DEFAULT_MODEL", "gemini-3.5-flash-lite"),
             max_output_tokens=int(os.getenv("MAX_OUTPUT_TOKENS", "1024")),
             temperature=float(os.getenv("TEMPERATURE", "0.5")),
             max_sources=int(os.getenv("MAX_SOURCES", "5")),
@@ -388,7 +388,7 @@ class Config:
             # P3: embedding provider
             embedding_provider=os.getenv("EMBEDDING_PROVIDER", "dsp").strip().lower(),
             ollama_embedding_model=os.getenv(
-                "OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"
+                "OLLAMA_EMBEDDING_MODEL", "embeddinggemma"
             ),
             # #2 mitigation: optional query expansion
             query_expansion_path=os.getenv("QUERY_EXPANSION_PATH") or None,

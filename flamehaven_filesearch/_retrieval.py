@@ -66,7 +66,10 @@ class RetrievalMixin:
         self, store_name: str, question: str, backend: Optional[str] = None
     ) -> List[Tuple[Dict[str, Any], float]]:
         """The nearest vectors if they know meaning, else none: words do better."""
-        if not getattr(self.embedding_generator, "KNOWS_MEANING", False):
+        vectors = self.embedding_generator
+        if not getattr(vectors, "KNOWS_MEANING", False):
+            return []
+        if hasattr(vectors, "understands") and not vectors.understands(question):
             return []
         vector = self._question_vector(store_name, question)
         if not self._knows_meaning(vector):

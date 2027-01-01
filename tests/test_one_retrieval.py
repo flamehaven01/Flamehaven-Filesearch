@@ -253,3 +253,17 @@ class TestOllamaVectors:
         assert fs.upload_file(str(tmp_path / "two.txt"))["status"] == "success"
         assert len(fs._vector_file.read()) == kept
         assert fs.search("boiler", search_mode="hybrid")["sources"]
+
+
+@pytest.mark.parametrize(
+    "model, korean",
+    [
+        ("embeddinggemma", True),
+        ("nomic-embed-text:latest", False),
+        ("nomic-embed-text-v2-moe", True),
+    ],
+)
+def test_an_english_model_is_not_asked_about_korean(model, korean):
+    provider = OllamaEmbeddingProvider(model)
+    assert provider.understands("\uc5f0\ucc28 \ud734\uac00 policy") is korean
+    assert provider.understands("caf\u00e9 opening hours")

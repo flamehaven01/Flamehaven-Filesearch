@@ -238,7 +238,7 @@ One environment variable chooses the language model:
 
 | `LLM_PROVIDER` | Required variables | Notes |
 |---|---|---|
-| `gemini` (default) | `GEMINI_API_KEY` | Google Gemini file-search API. Without the key: no language model, answers are passages |
+| `gemini` (default) | `GEMINI_API_KEY` | Documents stay on the server; Gemini gets the passages that were found and writes the answer. Without the key: no language model, answers are passages |
 | `ollama` | `LOCAL_MODEL`, `OLLAMA_BASE_URL` | Local inference via Ollama — Gemma 4/3, Llama 3.2, Qwen 2.5, Mistral, Phi-4 … |
 | `openai` | `OPENAI_API_KEY` | OpenAI or any OpenAI-compatible endpoint |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Claude |

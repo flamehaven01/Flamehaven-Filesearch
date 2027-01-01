@@ -65,7 +65,18 @@ def files_of(result):
 def offline_search(**settings):
     from flamehaven_filesearch import Config, FlamehavenFileSearch
 
+    settings.setdefault("embedding_provider", os.getenv("EMBEDDING_PROVIDER", "dsp"))
+    settings.setdefault(
+        "ollama_embedding_model",
+        os.getenv("OLLAMA_EMBEDDING_MODEL", "embeddinggemma"),
+    )
     return FlamehavenFileSearch(config=Config(**settings), allow_offline=True)
+
+
+def name_of_vectors(searcher):
+    """To tell runs with EMBEDDING_PROVIDER=ollama from the others."""
+    vectors = searcher.embedding_generator
+    return vectors.MODEL_ID if vectors.vector_dim != 1000 else "built-in"
 
 
 # --------------------------------------------------------------------- accuracy
@@ -135,6 +146,7 @@ def accuracy(args, work):
             print(mode, item["kind"], item["question"], item["documents"], found)
     return result, {
         "sets": args.sets,
+        "vectors": name_of_vectors(searcher),
         "questions": hashlib.sha256(raw).hexdigest()[:12],
     }
 
@@ -171,10 +183,7 @@ def paths(args, work):
     for sentence, words in half_sentences(files, 150):
         asked.append(("half_remembered", words, sentence))
     # Given by hand, as the server does it: LLM_PROVIDER would need a real one
-    searcher = offline_search(
-        embedding_provider=os.getenv("EMBEDDING_PROVIDER", "dsp"),
-        ollama_embedding_model=os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"),
-    )
+    searcher = offline_search()
     for path in files:
         assert searcher.upload_file(str(path), "bench")["status"] == "success"
     reader = searcher._llm_provider = Reader()
@@ -211,9 +220,8 @@ def paths(args, work):
         result[name] = {kind: percent(sum(v), len(v)) for kind, v in shown.items()}
         result[name]["signs"] = round(statistics.mean(signs))
         print(name, result[name])
-    vectors = searcher.embedding_generator
     return result, {
-        "vectors": vectors.MODEL_ID if vectors.vector_dim != 1000 else "built-in",
+        "vectors": name_of_vectors(searcher),
         "questions": hashlib.sha256(repr(asked).encode()).hexdigest()[:12],
     }
 

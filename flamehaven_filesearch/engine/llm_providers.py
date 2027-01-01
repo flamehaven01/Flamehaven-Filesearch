@@ -55,12 +55,19 @@ class AbstractLLMProvider(ABC):
 class GeminiProvider(AbstractLLMProvider):
     """Google Gemini API via google-genai SDK (prompt-only, no file_search tool)."""
 
+    # Gemini counts what it thinks as output. With the limit of the answer alone it
+    # can use all of it before the first word, and the answer is empty or cut off.
+    ROOM_TO_THINK = 8192
+
     def __init__(self, api_key: str, model: str) -> None:
         try:
             from google import genai
             from google.genai import types
 
-            self._client = genai.Client(api_key=api_key)
+            # By itself it waits for ever
+            self._client = genai.Client(
+                api_key=api_key, http_options={"timeout": 120_000}
+            )
             self._types = types
         except ImportError:
             raise ImportError(
@@ -79,10 +86,16 @@ class GeminiProvider(AbstractLLMProvider):
                 model=self._model,
                 contents=prompt,
                 config=self._types.GenerateContentConfig(
-                    max_output_tokens=max_tokens,
+                    max_output_tokens=max_tokens + self.ROOM_TO_THINK,
                     temperature=temperature,
                 ),
             )
+            if not resp.text:
+                logger.warning(
+                    "[GeminiProvider] empty answer: %s",
+                    [c.finish_reason for c in resp.candidates or []]
+                    or resp.prompt_feedback,
+                )
             return resp.text or ""
         except Exception as exc:
             logger.warning("[GeminiProvider] generate failed: %s", exc)
@@ -93,7 +106,7 @@ class GeminiProvider(AbstractLLMProvider):
             model=self._model,
             contents=prompt,
             config=self._types.GenerateContentConfig(
-                max_output_tokens=max_tokens,
+                max_output_tokens=max_tokens + self.ROOM_TO_THINK,
                 temperature=temperature,
             ),
         ):

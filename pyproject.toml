@@ -90,7 +90,7 @@ dev = [
     "numpy>=1.24.0",
 ]
 google = [
-    "google-genai>=0.2.0",
+    "google-genai>=1.0.0",
 ]
 openai = [
     "openai>=1.55.3",

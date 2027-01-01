@@ -5,7 +5,7 @@
 # EmbeddingProvider abstraction
 #   EMBEDDING_PROVIDER=dsp (default, zero-dep, <1ms)
 #   EMBEDDING_PROVIDER=ollama (neural quality, requires running Ollama server)
-#   OLLAMA_EMBEDDING_MODEL=nomic-embed-text | mxbai-embed-large | etc.
+#   OLLAMA_EMBEDDING_MODEL=embeddinggemma | nomic-embed-text | etc.
 
 import hashlib
 import logging
@@ -323,17 +323,17 @@ class OllamaEmbeddingProvider:
 
     Replaces DSP v3.0 as the embedding backend when
     EMBEDDING_PROVIDER=ollama is set. Requires a running Ollama server
-    with an embeddings-capable model pulled (e.g. nomic-embed-text).
+    with an embeddings-capable model pulled (e.g. embeddinggemma).
 
     Fully offline — no external API calls. Falls back to DSP on failure.
 
     Usage:
         EMBEDDING_PROVIDER=ollama
-        OLLAMA_EMBEDDING_MODEL=nomic-embed-text   # 768-dim
+        OLLAMA_EMBEDDING_MODEL=embeddinggemma     # 768-dim
         OLLAMA_BASE_URL=http://localhost:11434     # default
     """
 
-    DEFAULT_MODEL = "nomic-embed-text"
+    DEFAULT_MODEL = "embeddinggemma"  # more than 100 languages
     CACHE_SIZE = 1024
     BATCH_SIZE = 32
     KNOWS_MEANING = True
@@ -346,6 +346,9 @@ class OllamaEmbeddingProvider:
             "task: search result | query: ",
         ),
     }
+    # Trained with English alone. For a question in Korean their nearest documents are
+    # worse than those that have its words, see docs/wiki/Benchmarks.md
+    ENGLISH_ONLY = {"nomic-embed-text", "mxbai-embed-large", "all-minilm"}
 
     def __init__(
         self,
@@ -378,6 +381,12 @@ class OllamaEmbeddingProvider:
                 "[OllamaEmbed] 'requests' not installed — falling back to DSP. "
                 "Install with: pip install requests"
             )
+
+    def understands(self, text: str) -> bool:
+        """Whether the model knows the language, as far as the letters tell."""
+        if self._model.split(":")[0] not in self.ENGLISH_ONLY:
+            return True
+        return not any(c.isalpha() and ord(c) > 0x24F for c in text)  # not Latin
 
     def _probe(self) -> bool:
         """Check if Ollama is reachable and the model is available."""
@@ -575,7 +584,7 @@ class OllamaEmbeddingProvider:
 
 def create_embedding_provider(
     provider: str = "dsp",
-    ollama_model: str = "nomic-embed-text",
+    ollama_model: str = "embeddinggemma",
     ollama_base_url: str = "http://localhost:11434",
 ) -> "EmbeddingGenerator | OllamaEmbeddingProvider":
     """
@@ -586,7 +595,7 @@ def create_embedding_provider(
 
     Environment variable overrides:
         EMBEDDING_PROVIDER=ollama
-        OLLAMA_EMBEDDING_MODEL=nomic-embed-text
+        OLLAMA_EMBEDDING_MODEL=embeddinggemma
         OLLAMA_BASE_URL=http://localhost:11434
     """
     resolved = (os.getenv("EMBEDDING_PROVIDER") or provider).strip().lower()

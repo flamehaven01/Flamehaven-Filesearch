@@ -12,7 +12,7 @@ runtime via `/health` (`llm_provider`, `llm_model`) and `/api/metrics` (`config`
 
 | `LLM_PROVIDER` | Required env vars | Notes |
 |---|---|---|
-| `gemini` *(default)* | `GEMINI_API_KEY` | Google Gemini file-search API. Without the key there is no language model: answers are the best passages |
+| `gemini` *(default)* | `GEMINI_API_KEY` | Documents stay on the server; Gemini gets the question and the passages that were found, and writes the answer. Without the key there is no language model: answers are the best passages |
 | `ollama` | `LOCAL_MODEL`, `OLLAMA_BASE_URL` | Local inference via Ollama — zero API cost. Supports Gemma, Qwen, Llama, Mistral, Phi … |
 | `openai` | `OPENAI_API_KEY` | OpenAI GPT models |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Claude models |
@@ -65,7 +65,7 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `max_unpacked_size_mb` | `int` | `200` | What an Office file (a ZIP archive) may unpack to. |
 | `failed_keys_per_minute` | `int` | `20` | Wrong API keys from one address before it gets HTTP 429. |
 | `upload_timeout_sec` | `int` | `60` | Maximum time to wait for Gemini ingest operations. |
-| `default_model` | `str` | `gemini-2.5-flash` | Model passed to `google-genai`. |
+| `default_model` | `str` | `gemini-3.5-flash-lite` | Model passed to `google-genai`. |
 | `max_output_tokens` | `int` | `1024` | Upper bound for generated answers. |
 | `temperature` | `float` | `0.5` | Creativity knob. 0.0 = deterministic. |
 | `max_sources` | `int` | `5` | Number of citations returned. |
@@ -136,7 +136,7 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `TEMPERATURE` | Model sampling | `export TEMPERATURE=0.2` |
 | `MAX_SOURCES` | Number of citations | `export MAX_SOURCES=3` |
 | `EMBEDDING_PROVIDER` | `dsp` (default): the built-in vectors, which compare spelling. `ollama`: a model on your own Ollama server at `OLLAMA_BASE_URL`, which knows other words for the same thing ([measured with a small English model](Benchmarks.md#vectors-that-know-meaning), not yet with a Korean one) | `export EMBEDDING_PROVIDER=ollama` |
-| `OLLAMA_EMBEDDING_MODEL` | That model (default `nomic-embed-text`); fetch it first with `ollama pull` | `export OLLAMA_EMBEDDING_MODEL=mxbai-embed-large` |
+| `OLLAMA_EMBEDDING_MODEL` | That model (default `embeddinggemma`, which knows Korean); fetch it first with `ollama pull`. `nomic-embed-text`, `mxbai-embed-large` and `all-minilm` know English only: for questions in other scripts their vectors hardly count | `export OLLAMA_EMBEDDING_MODEL=mxbai-embed-large` |
 | `QUERY_EXPANSION_PATH` | JSON file with your synonyms, see [Your own synonyms](Hybrid_Search.md#your-own-synonyms) | `export QUERY_EXPANSION_PATH=/srv/flamehaven/synonyms.json` |
 | `QUERY_EXPANSION_MAX_EXTRA` | How many synonyms one question gets at most (default 6) | `export QUERY_EXPANSION_MAX_EXTRA=10` |
 | `PERSIST_PATH` | Folder that keeps the documents. Unset: they are lost when the server stops | `export PERSIST_PATH=/srv/flamehaven/data/index` |

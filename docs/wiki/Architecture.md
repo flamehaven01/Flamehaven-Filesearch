@@ -83,16 +83,17 @@ ones that `POST /api/passages` gives to an agent.
 Set `LLM_PROVIDER` to control which backend generates answers:
 
 ```
-_use_provider_rag = (llm_provider != "gemini")
+_use_provider_rag = (llm_provider != "gemini") or (keep_documents_here and api_key)
 
 if _use_provider_rag:
     LocalSearchMixin._provider_search()   # BM25/semantic retrieval + external LLM
         → OllamaProvider  (POST /api/generate via httpx)
         → OpenAIProvider  (openai SDK or compatible endpoint)
         → AnthropicProvider (anthropic SDK)
+        → GeminiProvider  (google-genai SDK; the API server always works like this)
 
 elif _use_native_client:
-    CloudSearchMixin._gemini_search_call()  # Gemini file_search API (cloud RAG)
+    CloudSearchMixin._gemini_search_call()  # Gemini file_search API: only from Python, without keep_documents_here
 
 else:
     LocalSearchMixin._local_search()         # local BM25 / semantic only

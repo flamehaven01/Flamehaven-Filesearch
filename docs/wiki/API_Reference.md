@@ -465,8 +465,8 @@ engine could not start.
 
 `llm_provider` and `llm_model` let the frontend and monitoring
 systems detect the active backend without reading env vars. `llm_model` is
-`"<provider>/<model>"` for non-Gemini providers, or the Gemini model name for
-the Gemini path.
+`"<provider>/<model>"`, or `null` when there is no language model and answers are
+passages.
 
 ### `GET /metrics` (alias: `GET /api/metrics`)
 
@@ -501,7 +501,7 @@ Stream search results token-by-token. Available when the server is running.
   "token": "sk_live_...",
   "query": "What is the refund policy?",
   "store": "default",
-  "model": "gemini-2.5-flash",
+  "model": "gemini-3.5-flash-lite",
   "max_tokens": 1000,
   "temperature": 0.7
 }

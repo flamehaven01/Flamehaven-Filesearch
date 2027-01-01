@@ -16,12 +16,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more memory than its usual 4096. Set `LLM_CONTEXT_TOKENS=4096` to get less.
 - With `EMBEDDING_PROVIDER=ollama` the vectors of `nomic-embed-text` and `embeddinggemma` are
   computed once more at the first start. Ollama must be new enough to have `/api/embed`.
+- **The API server now uses Gemini when `GEMINI_API_KEY` or `GOOGLE_API_KEY` is set.** Each
+  question and the passages found for it go to Google, which costs money with a paid key.
+  With a key of the free tier Google may use them to improve its products. Remove the key
+  to get passages as before.
+- The default of `DEFAULT_MODEL` is `gemini-3.5-flash-lite`: Google gives `gemini-2.5-flash`
+  only to those who used it before.
+- The default of `OLLAMA_EMBEDDING_MODEL` is `embeddinggemma`. Fetch it with
+  `ollama pull embeddinggemma`, or set the variable to `nomic-embed-text` to keep that one.
 
 ### Added
 
 - `evidence` in answers of a language model: every passage that it was given.
 - `python benchmarks/run.py paths` asks the same questions on every way to search: without a
   model, for a model, for an agent.
+
+- `FlamehavenFileSearch(keep_documents_here=True)`: with a Gemini key, search here and let
+  Gemini write the answer, as the API server does.
 
 ### Changed
 
@@ -32,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The API server never asked Gemini, since v1.6.3: with a key, answers were passages, while
+  `/health` named a model. `llm_model` there is now `null` when there is none.
+- Gemini counts what it thinks as part of the answer, so 1024 tokens could be used up before
+  the first word. It now has room for both, and is not waited for longer than two minutes.
+- The vectors of `nomic-embed-text`, `mxbai-embed-large` and `all-minilm`, which know English
+  only, no longer count for questions in Korean and other scripts.
 - The vectors of a model (`EMBEDDING_PROVIDER=ollama`) had next to no effect: `hybrid` gave
   them the small weight of the built-in ones and dropped their hits when they had few words
   of the question, `/api/passages` did not use them, and the model got keywords instead of the question.
