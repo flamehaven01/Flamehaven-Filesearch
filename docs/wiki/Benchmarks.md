@@ -224,7 +224,7 @@ The same with the vectors of a real model, `all-MiniLM-L6-v2` (English only, 384
 
 The groups hold the Korean questions too, for which this model is of no use. v1.12.0 gave the vectors of a model the small weight that fits the built-in ones, threw their hits away when they had few words of the question, and did not use them for passages at all. The new weights were chosen with these questions; from 0.3 to 0.6 the result hardly changes.
 
-Not measured: any model through Ollama itself, and any model that knows Korean. `EMBEDDING_PROVIDER=ollama python benchmarks/run.py paths` does it on a computer with Ollama.
+The numbers of this table come from a trial with a wrapper that is not in the repository, so they are not in `history.jsonl`. Not measured: any model through Ollama itself, and any model that knows Korean. `EMBEDDING_PROVIDER=ollama python benchmarks/run.py paths` does it on a computer with Ollama.
 
 ## Speed
 
