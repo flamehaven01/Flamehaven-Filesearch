@@ -6,6 +6,7 @@ Intent-Refiner (query optimization)
 """
 
 import logging
+import os
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -135,20 +136,18 @@ class FlamehavenFileSearch(
                 self._database = create_metadata_store(self.config)
 
         # Persistence layer (opt-in via PERSIST_PATH env var)
-        persist_path = getattr(self.config, "persist_path", None)
-        if self._database and persist_path:
+        self._persistence: Optional[FlamehavenPersistence] = None
+        persist_path = self.config.persist_path or os.getenv("PERSIST_PATH", "").strip()
+        # Where nothing is saved in the folder, it must not be locked either
+        if persist_path and self._database:
             logger.warning("PERSIST_PATH is not used: PostgreSQL holds the documents")
-            persist_path = None
-        if self._use_native_client and persist_path:
-            # Nothing is saved there, so it must not be locked either
+        elif persist_path and self._use_native_client:
             logger.warning(
                 "PERSIST_PATH is not used: Google holds the documents, and after a "
                 "restart this program no longer knows its stores"
             )
-            persist_path = None
-        self._persistence: Optional[FlamehavenPersistence] = get_persistence(
-            persist_path
-        )
+        else:
+            self._persistence = get_persistence(persist_path)
 
         # Use config-driven provider if specified; fall back to env-driven singleton
         _emb_provider = getattr(self.config, "embedding_provider", "dsp")

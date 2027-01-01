@@ -85,9 +85,7 @@ def test_addresses_of_the_documents_and_plain_text_stay(answer):
 @pytest.fixture
 def gemini(monkeypatch):
     monkeypatch.setattr(core, "google_genai", MagicMock())
-    searcher = FlamehavenFileSearch(
-        config=Config(api_key="k", max_unpacked_size_mb=1, persist_path="unused")
-    )
+    searcher = FlamehavenFileSearch(config=Config(api_key="k", max_unpacked_size_mb=1))
     send = searcher.client.file_search_stores.upload_to_file_search_store
     send.return_value = SimpleNamespace(done=True)
     return searcher, send
@@ -112,8 +110,16 @@ def test_gemini_mode_leaves_other_formats_to_google(gemini, tmp_path):
     assert send.call_count == 2
 
 
-def test_gemini_mode_does_not_lock_a_folder_it_does_not_use(gemini):
-    assert gemini[0]._persistence is None and not os.path.exists("unused")
+@pytest.mark.parametrize("mode", ["gemini", "postgres"])
+def test_folder_that_is_not_used_is_not_locked(tmp_path, monkeypatch, mode):
+    monkeypatch.setenv("PERSIST_PATH", str(tmp_path / "unused"))  # as in the image
+    monkeypatch.setattr(core, "google_genai", MagicMock())
+    database = MagicMock()
+    database.list_store_names.return_value = []
+    monkeypatch.setattr(core, "create_metadata_store", lambda config: database)
+    config = Config(api_key="k", postgres_enabled=mode == "postgres")
+    searcher = FlamehavenFileSearch(config=config, allow_offline=mode == "postgres")
+    assert searcher._persistence is None and not (tmp_path / "unused").exists()
 
 
 # ------------------------------------------------------------ documents without text
