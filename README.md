@@ -101,11 +101,11 @@ docker run -d -p 8000:8000 \
   flamehaven-filesearch
 ```
 
-With a model on your own computer instead of Gemini (`ollama pull gemma4:27b` first), replace the line with `GEMINI_API_KEY` by:
+With a model on your own computer instead of Gemini (`ollama pull gemma4:26b` first), replace the line with `GEMINI_API_KEY` by:
 
 ```bash
   -e LLM_PROVIDER=ollama \
-  -e LOCAL_MODEL=gemma4:27b \
+  -e LOCAL_MODEL=gemma4:26b \
   -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
 ```
 
@@ -252,7 +252,7 @@ export GEMINI_API_KEY="your_google_gemini_api_key"
 
 # Ollama (fully local)
 export LLM_PROVIDER=ollama
-export LOCAL_MODEL=gemma4:27b          # or gemma4:4b, qwen2.5:7b, llama3.2 …
+export LOCAL_MODEL=gemma4:26b          # or gemma4:e4b, qwen2.5:7b, llama3.2 …
 export OLLAMA_BASE_URL=http://localhost:11434
 
 # OpenAI

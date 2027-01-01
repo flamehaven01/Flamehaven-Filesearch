@@ -83,6 +83,7 @@ from .middlewares import (
     SecurityHeadersMiddleware,
     get_request_id,
 )
+from .persistence import PersistPathInUse
 from .security import (
     extract_api_key,
     get_current_api_key,
@@ -467,10 +468,26 @@ def _create_default_store(fs: "FlamehavenFileSearch") -> None:
         logger.warning("Unable to create default store: %s", exc)
 
 
+# A new server often starts before the old one has stopped
+_FOLDER_WAIT_SEC = 10.0
+
+
+def _open_searcher(config: Config) -> "FlamehavenFileSearch":
+    """Waits if another process still uses PERSIST_PATH, and gives up in the end."""
+    deadline = time.monotonic() + _FOLDER_WAIT_SEC
+    while True:
+        try:
+            return FlamehavenFileSearch(config=config, allow_offline=True)
+        except PersistPathInUse:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.25)
+
+
 def _init_searcher(config: Config) -> "Optional[FlamehavenFileSearch]":
     """Create FlamehavenFileSearch, seed the default store, and wire sub-routers."""
     try:
-        fs = FlamehavenFileSearch(config=config, allow_offline=True)
+        fs = _open_searcher(config)
         logger.info("FLAMEHAVEN FileSearch v%s initialized successfully", _VERSION)
         if not config.persist_path:
             logger.warning(
@@ -481,6 +498,10 @@ def _init_searcher(config: Config) -> "Optional[FlamehavenFileSearch]":
         batch_routes.set_searcher(fs)
         _ws_routes.set_searcher(fs)
         return fs
+    except PersistPathInUse as exc:
+        # Ends the server: whoever starts it again may then find the folder free
+        logger.error("%s", exc)
+        raise
     except Exception as exc:  # pragma: no cover
         logger.warning(
             "Failed to initialize FLAMEHAVEN FileSearch (%s); running without searcher",
@@ -526,6 +547,10 @@ def initialize_services(force: bool = False) -> None:
         return
     startup_time = time.time()
     config = Config.from_env()
+    if config.oauth_enabled and not config.oauth_audience:
+        logger.warning(
+            "OAUTH_AUDIENCE is not set: only tokens that name no audience are accepted"
+        )
     searcher = _init_searcher(config)
     search_cache = _init_cache(config)
     register_search_cache(search_cache)

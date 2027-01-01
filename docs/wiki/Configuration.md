@@ -26,7 +26,7 @@ export GEMINI_API_KEY="AIza..."
 
 # Fully local — Ollama
 export LLM_PROVIDER=ollama
-export LOCAL_MODEL=gemma4:27b   # Google Gemma 4 — 128K ctx (gemma4:4b / gemma4:2b for lighter hardware)
+export LOCAL_MODEL=gemma4:26b   # Google Gemma 4 — 128K ctx (gemma4:e4b / gemma4:e2b for lighter hardware)
 # Other models: gemma3:27b, qwen2.5:7b, llama3.2, mistral, phi4
 export OLLAMA_BASE_URL=http://localhost:11434
 
@@ -57,7 +57,7 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `openai_api_key` | `Optional[str]` | `None` | OpenAI / OpenAI-compatible API key (`OPENAI_API_KEY`). |
 | `anthropic_api_key` | `Optional[str]` | `None` | Anthropic API key (`ANTHROPIC_API_KEY`). |
 | `ollama_base_url` | `str` | `http://localhost:11434` | Ollama REST base URL (`OLLAMA_BASE_URL`). |
-| `local_model` | `str` | `gemma4:27b` | Model name passed to Ollama (`LOCAL_MODEL`). |
+| `local_model` | `str` | `gemma4:26b` | Model name passed to Ollama (`LOCAL_MODEL`). |
 | `openai_base_url` | `Optional[str]` | `None` | Override for OpenAI-compatible endpoints (`OPENAI_BASE_URL`). |
 | `max_file_size_mb` | `int` | `50` | Hard limit per file upload. Applies to REST + SDK. |
 | `max_request_size_mb` | `int` | `500` | All files of one request to `/api/upload/multiple` together. |
@@ -85,10 +85,10 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `vision_provider` | `str` | `auto` | Vision provider (`auto`, `pillow`, `tesseract`, `none`). |
 | `oauth_enabled` | `bool` | `False` | Enable OAuth2/OIDC JWT validation. |
 | `oauth_issuer` | `Optional[str]` | `None` | Expected issuer claim (`iss`). |
-| `oauth_audience` | `Optional[str]` | `None` | Expected audience claim (`aud`). |
+| `oauth_audience` | `Optional[str]` | `None` | Expected audience claim (`aud`). Unset: only tokens without this claim are accepted. |
 | `oauth_jwks_url` | `Optional[str]` | `None` | JWKS endpoint for RS256 validation. |
 | `oauth_jwt_secret` | `Optional[str]` | `None` | Shared secret for HS256 validation. |
-| `oauth_required_roles` | `list[str]` | `["admin"]` | Roles treated as admin. |
+| `oauth_required_roles` | `list[str]` | `["admin", "filesearch-admin", "fs-admin"]` | Roles treated as admin, and no others. |
 | `oauth_cache_ttl_sec` | `int` | `300` | Token cache TTL for validators. |
 | `postgres_enabled` | `bool` | `False` | Enable PostgreSQL metadata backend. |
 | `postgres_dsn` | `Optional[str]` | `None` | DSN for PostgreSQL connection. |
@@ -118,7 +118,7 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | Variable | Purpose | Example |
 |----------|---------|---------|
 | `LLM_PROVIDER` | Select LLM backend (see §1) | `export LLM_PROVIDER=ollama` |
-| `LOCAL_MODEL` | Ollama model name | `export LOCAL_MODEL=gemma4:27b` |
+| `LOCAL_MODEL` | Ollama model name | `export LOCAL_MODEL=gemma4:26b` |
 | `OLLAMA_BASE_URL` | Ollama REST endpoint | `export OLLAMA_BASE_URL=http://localhost:11434` |
 | `OPENAI_API_KEY` | OpenAI / compatible key | `export OPENAI_API_KEY="sk-..."` |
 | `OPENAI_BASE_URL` | OpenAI-compatible base URL | `export OPENAI_BASE_URL=http://localhost:1234/v1` |
@@ -137,7 +137,7 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `OLLAMA_EMBEDDING_MODEL` | That model (default `nomic-embed-text`); fetch it first with `ollama pull` | `export OLLAMA_EMBEDDING_MODEL=mxbai-embed-large` |
 | `QUERY_EXPANSION_PATH` | JSON file with your synonyms, see [Your own synonyms](Hybrid_Search.md#your-own-synonyms) | `export QUERY_EXPANSION_PATH=/srv/flamehaven/synonyms.json` |
 | `QUERY_EXPANSION_MAX_EXTRA` | How many synonyms one question gets at most (default 6) | `export QUERY_EXPANSION_MAX_EXTRA=10` |
-| `PERSIST_PATH` | Folder that keeps the documents. Unset: they are lost when the server stops | `export PERSIST_PATH=/srv/flamehaven/data/index` |
+| `PERSIST_PATH` | Folder that keeps the documents. Unset: they are lost when the server stops. For one process at a time | `export PERSIST_PATH=/srv/flamehaven/data/index` |
 | `FLAMEHAVEN_ADMIN_KEY` | Token for the admin routes, needed to create API keys | `export FLAMEHAVEN_ADMIN_KEY="..."` |
 | `FAS_API_KEY` | API key created at the start for upload, search and stores, 16 characters or more. When it changes, the old one stops working | `export FAS_API_KEY="..."` |
 | `FLAMEHAVEN_DB_PATH` | API key database (default `./data/flamehaven.db`) | `export FLAMEHAVEN_DB_PATH=/srv/flamehaven/data/keys.db` |
@@ -168,13 +168,13 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `VISION_PROVIDER` | Vision provider selection | `export VISION_PROVIDER=auto` |
 | `OAUTH_ENABLED` | Enable OAuth2/OIDC JWT validation | `export OAUTH_ENABLED=1` |
 | `OAUTH_ISSUER` | Expected issuer | `export OAUTH_ISSUER="https://issuer"` |
-| `OAUTH_AUDIENCE` | Expected audience | `export OAUTH_AUDIENCE="filesearch"` |
+| `OAUTH_AUDIENCE` | Expected audience. Unset: tokens with an `aud` claim are refused | `export OAUTH_AUDIENCE="filesearch"` |
 | `OAUTH_JWKS_URL` | JWKS endpoint | `export OAUTH_JWKS_URL="https://issuer/.well-known/jwks.json"` |
 | `OAUTH_JWT_SECRET` | HS256 secret | `export OAUTH_JWT_SECRET="secret"` |
-| `OAUTH_REQUIRED_ROLES` | Comma-delimited admin roles | `export OAUTH_REQUIRED_ROLES="admin,ops"` |
+| `OAUTH_REQUIRED_ROLES` | Comma-delimited admin roles, and no others. Unset: `admin,filesearch-admin,fs-admin` | `export OAUTH_REQUIRED_ROLES="admin,ops"` |
 | `OAUTH_CACHE_TTL_SEC` | Token cache TTL | `export OAUTH_CACHE_TTL_SEC=300` |
 | `FLAMEHAVEN_IAM_PROVIDER` | `oidc`: the admin routes also take a signed token (HS256) with an admin role or scope | `export FLAMEHAVEN_IAM_PROVIDER=oidc` |
-| `FLAMEHAVEN_OIDC_SECRET`, `FLAMEHAVEN_OIDC_ISSUER`, `FLAMEHAVEN_OIDC_AUDIENCE` | Secret, issuer and audience of these tokens. Without the secret `oidc` is off | `export FLAMEHAVEN_OIDC_SECRET="..."` |
+| `FLAMEHAVEN_OIDC_SECRET`, `FLAMEHAVEN_OIDC_ISSUER`, `FLAMEHAVEN_OIDC_AUDIENCE` | Secret, issuer and audience of these tokens. Without the secret `oidc` is off, without the audience tokens with an `aud` claim are refused | `export FLAMEHAVEN_OIDC_SECRET="..."` |
 | `POSTGRES_ENABLED` | Enable PostgreSQL backend | `export POSTGRES_ENABLED=1` |
 | `POSTGRES_DSN` | PostgreSQL DSN | `export POSTGRES_DSN="postgresql://user:pass@host:5432/db"` |
 | `POSTGRES_SCHEMA` | PostgreSQL schema | `export POSTGRES_SCHEMA=public` |

@@ -139,6 +139,13 @@ class FlamehavenFileSearch(
         if self._database and persist_path:
             logger.warning("PERSIST_PATH is not used: PostgreSQL holds the documents")
             persist_path = None
+        if self._use_native_client and persist_path:
+            # Nothing is saved there, so it must not be locked either
+            logger.warning(
+                "PERSIST_PATH is not used: Google holds the documents, and after a "
+                "restart this program no longer knows its stores"
+            )
+            persist_path = None
         self._persistence: Optional[FlamehavenPersistence] = get_persistence(
             persist_path
         )
@@ -232,6 +239,13 @@ class FlamehavenFileSearch(
             "[>] Advanced components initialized: Chronos-Grid, "
             "Intent-Refiner, Gravitas-Packer, EmbeddingGenerator"
         )
+
+    def close(self) -> None:
+        """Let another process use PERSIST_PATH; do not upload or delete after it."""
+        if self._persistence:
+            with self._save_lock:
+                self._persistence.release()
+                self._persistence = None
 
     def _resolve_vector_backend(self, override: Optional[str]) -> str:
         backend = (override or "auto").strip().lower()

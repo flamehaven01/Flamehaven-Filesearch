@@ -182,15 +182,13 @@ class TestOAuthPermissions:
 
     def test_admin_role(self):
         info = self._make_info(roles=["admin"])
-        cfg = Config.__new__(Config)
-        cfg.oauth_required_roles = []
+        cfg = Config()
         perms = oauth_permissions(info, cfg)
         assert "admin" in perms
 
     def test_filesearch_admin_role(self):
         info = self._make_info(roles=["filesearch-admin"])
-        cfg = Config.__new__(Config)
-        cfg.oauth_required_roles = []
+        cfg = Config()
         perms = oauth_permissions(info, cfg)
         assert "admin" in perms
 

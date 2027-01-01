@@ -33,11 +33,17 @@ _BINARY_FORMATS = {
 }
 
 
-def refuse_file(path: str, max_unpacked_mb: int) -> Optional[str]:
-    """Reason not to read this file, None if it may be read."""
+def refuse_file(
+    path: str, max_unpacked_mb: int, any_format: bool = False
+) -> Optional[str]:
+    """Reason not to read this file, None if it may be read.
+
+    Args:
+        any_format: Leave it to somebody else which binary formats are supported.
+    """
     with open(path, "rb") as handle:
         start = handle.read(8192)
-    if Path(path).suffix.lower() not in _BINARY_FORMATS:
+    if not any_format and Path(path).suffix.lower() not in _BINARY_FORMATS:
         if b"\0" in start and not start.startswith((b"\xff\xfe", b"\xfe\xff")):
             return "Not a text file, and not a supported document format"
     if start.startswith(b"PK"):
@@ -202,10 +208,30 @@ def build_prompt(question: str, documents: Iterable[Tuple[str, str]]) -> str:
 
 # ----------------------------------------------------------------- 4. answer
 
+# What a reader may turn into a link. No \b before it: "_" and Hangul are letters for
+# \b, but Markdown links the address in "_https://..._" and right after Hangul.
 _ADDRESS = re.compile(
-    r"(?:\b(?:[a-z][a-z0-9+.-]{0,20}://|www\.|mailto:)"
+    r"(?:[a-z][a-z0-9+.-]{0,20}://|(?<![a-z0-9])(?:www\.|mailto:|xmpp:)"
     # without a protocol, as in src="//host.name/..."
-    r"|(?<![:/\w])//(?=[^\s/]*\.[a-z]))[^\s<>\"'\])]+",
+    r"|(?<![:/a-z0-9])//(?=[^\s/]*\.[a-z]))[^\s<>\"'\])]+",
+    re.I,
+)
+_EMAIL = re.compile(
+    r"(?<![a-z0-9._+-])[a-z0-9._+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z0-9-]*[a-z0-9]",
+    re.I,
+)
+# A host without a protocol and something after it: "host.name/?d=...". Not the names
+# of files that are no top-level domains, and not the target of a Markdown link,
+# which is a path on the reader's own site.
+_HOST = re.compile(
+    r"(?<![^\W_])(?<![.@/\\-])(?<!\]\()(?P<host>(?:[^\W_][\w-]{0,62}\.)+"
+    r"(?!(?:jsx?|tsx?|txt|pdf|html?|json|csv|ya?ml|docx?|xlsx?|pptx?)(?![a-z0-9-]))"
+    r"(?:xn--[a-z0-9-]+|[a-z]{2,})(?::\d+)?)(?=(?P<path>[/?#][^\s<>\"'\])]{1,2000}))",
+    re.I,
+)
+# One pattern, so that nothing is looked for inside an address that may stay
+_LINKED = re.compile(
+    f"(?P<address>{_ADDRESS.pattern})|(?P<email>{_EMAIL.pattern})|{_HOST.pattern}",
     re.I,
 )
 # The time of each pattern grows with the length of the answer only: a "[" ends the
@@ -228,21 +254,31 @@ def _trimmed(address: str) -> str:
     return address.rstrip(".,;:!?*_`/")
 
 
+def _plain_email(address: str) -> str:
+    """Without the "_" of Markdown around it, which an address may have too."""
+    return address.strip("_").lower()
+
+
 class AnswerFilter:
     """
     Takes out of a model answer what would send data to another server.
 
     An address may stay if it stands in `known_texts` (the documents and the
     question): it was written before the model had seen anything it could add.
-    Images go in any case, because they are loaded without a click.
+    Images go in any case, because they are loaded without a click. A host without
+    a protocol is a link in some readers only: it is kept as text, with a space
+    between it and what would be sent to it.
     """
 
     def __init__(self, known_texts: Iterable[str]) -> None:
-        self._known: Set[str] = {
-            _trimmed(address)
-            for text in known_texts
-            for address in _ADDRESS.findall(clean_text(text))
-        }
+        self._known: Set[str] = set()
+        self._emails: Set[str] = set()
+        for text in known_texts:
+            for match in _LINKED.finditer(clean_text(text)):
+                if match["email"]:
+                    self._emails.add(_plain_email(match["email"]))
+                else:
+                    self._known.add(_trimmed(match.group() + (match["path"] or "")))
         self._waiting = ""
 
     def _allowed(self, target: str) -> bool:
@@ -256,6 +292,14 @@ class AnswerFilter:
 
     def _bare(self, match: "re.Match[str]") -> str:
         address = match.group(0)
+        if match["email"]:
+            known = _plain_email(address) in self._emails
+            return address if known else _REMOVED
+        if match["host"]:
+            starts = ("", "http://", "https://")
+            whole = address + match["path"]
+            known = any(_trimmed(start + whole) in self._known for start in starts)
+            return address if known else address + " "
         if self._allowed(address):
             # some readers count what follows a bracket or quote as the address
             more = re.match(r"[\"')\]]\S*\w", match.string[match.end() :])
@@ -279,7 +323,8 @@ class AnswerFilter:
         end = answer.rfind(")") + 1
         links = _TARGET.sub(self._target, _LINK.sub(self._link, answer[:end]))
         answer = _REFERENCE.sub(self._reference, links + answer[end:])
-        return _ADDRESS.sub(self._bare, answer)
+        # twice: a space put before "//host" makes a link of it
+        return _LINKED.sub(self._bare, _LINKED.sub(self._bare, answer))
 
     def stream(self, pieces: Iterable[str]) -> Iterator[str]:
         """The same for an answer that arrives in pieces."""

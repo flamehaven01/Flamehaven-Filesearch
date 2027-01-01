@@ -4,16 +4,21 @@ Keeps the documents of the in-memory mode in PERSIST_PATH.
 Layout:
     {PERSIST_PATH}/
         stores/{name}_docs.db   # SQLite: the documents and chunks of one store
+        .lock                   # locked while a process uses the folder
         vectors-{model}-int8.bin   # vectors of the texts, only to start
                                    # faster; made again if missing
 
 - A save writes only what changed since the last one, in one transaction: after a
   crash the store is as it was after the last complete save.
 - A file that cannot be read is renamed, never overwritten.
-- For one process. With more, each one overwrites what the others saved.
+- For one process: each one would overwrite what the others saved. So the first one
+  locks the folder, and the others get PersistPathInUse. The operating system ends
+  the lock with the process, also after a crash; the file `.lock` stays and means
+  nothing by itself.
 - Stores of v1.7.0 and older ({name}_docs.json) are taken over at the first start.
 """
 
+import errno
 import hashlib
 import json
 import logging
@@ -23,6 +28,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import weakref
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
@@ -34,6 +40,12 @@ try:
     import numpy as np
 except ImportError:
     np = None  # type: ignore[assignment]
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None  # type: ignore[assignment]
+    import msvcrt
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +68,104 @@ class _Saved(NamedTuple):
     atoms: _Atoms
 
 
+# errno EDEADLOCK of Windows
+_WINDOWS_LOCKED = 36
+
+
+class PersistPathInUse(RuntimeError):
+    """Another process keeps its documents in this PERSIST_PATH."""
+
+
+class _FolderLock:
+    """
+    Keeps other processes out of a folder while an object here uses it.
+
+    Objects of one process share the lock. It ends with the last of them or with
+    the process.
+    """
+
+    _held: "Dict[Path, _FolderLock]" = {}
+    _guard = threading.RLock()  # a finalizer can run while this thread holds it
+    # Windows keeps others from reading what is locked, so it is not the text
+    _BYTE = 1 << 20
+
+    def __init__(self, file: Optional[int]) -> None:
+        self.file = file
+        self.users = 0
+
+    @classmethod
+    def take(cls, folder: Path, user: object) -> "weakref.finalize":
+        """Lock the folder until `user` is gone or the result is called."""
+        with cls._guard:
+            lock = cls._held.get(folder)
+            if lock is None:
+                lock = cls._held[folder] = cls(cls._open(folder))
+            lock.users += 1
+            return weakref.finalize(user, cls._leave, folder, lock)
+
+    @classmethod
+    def _leave(cls, folder: Path, lock: "_FolderLock") -> None:
+        with cls._guard:
+            lock.users -= 1
+            if not lock.users and cls._held.get(folder) is lock:
+                del cls._held[folder]
+                if lock.file is not None:
+                    os.close(lock.file)  # unlocks
+
+    @classmethod
+    def _open(cls, folder: Path) -> Optional[int]:
+        path = folder / ".lock"
+        try:
+            try:
+                file = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+            except PermissionError:  # of another user
+                file = os.open(path, os.O_RDONLY)
+        except OSError as exc:
+            logger.warning("[Persist] %s is not locked: %s", folder, exc)
+            return None
+        try:
+            if fcntl:
+                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                os.lseek(file, cls._BYTE, os.SEEK_SET)
+                msvcrt.locking(file, msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            os.lseek(file, 0, os.SEEK_SET)
+            owner = os.read(file, 20)
+            os.close(file)
+            if exc.errno not in (errno.EACCES, errno.EAGAIN, _WINDOWS_LOCKED):
+                # a file system without locks: as it was before there was one
+                logger.warning("[Persist] %s is not locked: %s", folder, exc)
+                return None
+            process = f" (process {owner.decode()})" if owner.isdigit() else ""
+            raise PersistPathInUse(
+                f"PERSIST_PATH {folder} is in use by another process{process}. Two "
+                "would overwrite each other's documents: stop that one, send the "
+                "files to its API, or use another folder."
+            ) from None
+        try:
+            os.lseek(file, 0, os.SEEK_SET)
+            os.truncate(file, 0)
+            os.write(file, str(os.getpid()).encode())
+        except OSError:  # only for the message above
+            pass
+        return file
+
+    @classmethod
+    def _forget(cls) -> None:
+        """A forked child has copies of the locks, which would outlive the parent."""
+        for lock in cls._held.values():
+            if lock.file is not None:
+                os.close(lock.file)
+                lock.file = None
+        cls._held = {}
+        cls._guard = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_FolderLock._forget)
+
+
 class FlamehavenPersistence:
     """
     Saves and loads the stores of the in-memory mode.
@@ -69,6 +179,8 @@ class FlamehavenPersistence:
         self._saved: Dict[str, _Saved] = {}
         self._stores_dir = self.root / "stores"
         self._stores_dir.mkdir(parents=True, exist_ok=True)
+        # Call it to let another process use the folder; saves must have ended
+        self.release = _FolderLock.take(self.root, self)
         for path in self._stores_dir.glob(f"*{_OLD_SUFFIX}"):
             name = path.name[: -len(_OLD_SUFFIX)]
             if path != self._old_file(unquote(name)):
@@ -383,6 +495,9 @@ def get_persistence(
 
     Returns:
         FlamehavenPersistence instance or None.
+
+    Raises:
+        PersistPathInUse: Another process uses the folder.
     """
     resolved = persist_path or os.getenv("PERSIST_PATH", "").strip()
     if not resolved:
@@ -391,6 +506,8 @@ def get_persistence(
         p = FlamehavenPersistence(resolved)
         logger.info("[Persist] Enabled — path: %s", p.root)
         return p
+    except PersistPathInUse:
+        raise  # without the folder, all uploads would be lost
     except Exception as exc:
         logger.warning("[Persist] Could not initialize at '%s': %s", resolved, exc)
         return None
