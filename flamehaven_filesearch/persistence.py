@@ -117,7 +117,7 @@ class _FolderLock:
         path = folder / ".lock"
         try:
             try:
-                file = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+                file = os.open(path, os.O_RDWR | os.O_CREAT, 0o640)
             except PermissionError:  # of another user
                 file = os.open(path, os.O_RDONLY)
         except OSError as exc:

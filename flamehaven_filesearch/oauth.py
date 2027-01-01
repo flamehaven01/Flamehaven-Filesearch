@@ -98,7 +98,7 @@ def log_wrong_audience(token: str, expected: Optional[str], setting: str) -> Non
     """Say why a token with a right signature is refused, and what would accept it."""
     found = jwt.decode(token, options={"verify_signature": False}).get("aud")
     if expected:
-        logger.warning("Token refused: it is for %r, not for %r", found, expected)
+        logger.warning("Token refused: it is for %r, not for %s", found, setting)
     else:
         logger.warning(
             "Token refused: it is for %r, and %s is not set. If that name stands for "
