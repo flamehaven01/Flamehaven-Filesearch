@@ -242,6 +242,7 @@ class TestStart:
         started = []
         monkeypatch.setattr(uvicorn, "run", lambda *a, **k: started.append(k))
         monkeypatch.setattr("sys.argv", ["flamehaven-api"])
+        monkeypatch.setenv("HOST", "127.0.0.1")
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
         monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
         return lambda: api.main() or started

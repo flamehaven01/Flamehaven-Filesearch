@@ -57,7 +57,7 @@ from slowapi.util import get_remote_address
 from . import batch_routes
 
 # Import routers
-from .admin_routes import router as admin_router
+from .admin_routes import _get_admin_user, router as admin_router
 from .ws_routes import router as ws_router
 from . import ws_routes as _ws_routes
 from .auth import APIKeyInfo, KeyDatabaseError
@@ -93,6 +93,7 @@ from .security import (
     require_store,
 )
 from . import __version__ as _VERSION
+from . import old_python
 from .usage_middleware import UsageTrackingMiddleware
 from .usage_tracker import usage_tracking_enabled
 from .validators import (
@@ -155,18 +156,35 @@ def _normalize_vector_backend(value: Optional[str]) -> Optional[str]:
     return normalized
 
 
-def _enforce_metrics_access(request: Request, api_key: Optional[APIKeyInfo]) -> None:
-    # The dashboard and tools on the same computer need no key
-    if is_local_request(request):
+def _metrics_open_to_this_computer() -> bool:
+    value = os.getenv("FLAMEHAVEN_METRICS_LOCAL_ACCESS", "")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+async def _metrics_access(request: Request) -> None:
+    # A proxy on this computer that adds no header looks like a local program, so
+    # local requests are let in only if whoever runs the server asks for it
+    if _metrics_open_to_this_computer() and is_local_request(request):
         return
-    # External requests require METRICS_ENABLED AND admin permission
+    # Everybody else needs METRICS_ENABLED and an admin key
     if not _metrics_enabled():
         raise HTTPException(status_code=404, detail="Not found")
-    if not api_key or "admin" not in (api_key.permissions or []):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin permission required",
-        )
+    if "authorization" in request.headers:
+        try:
+            _get_admin_user(request)  # FLAMEHAVEN_ADMIN_KEY too
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+                raise
+        else:
+            return
+    else:
+        api_key = await optional_api_key(request)  # X-API-Key
+        if api_key and "admin" in (api_key.permissions or []):
+            return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Admin permission required",
+    )
 
 
 def _internal_error(request_id: str) -> HTTPException:
@@ -190,6 +208,7 @@ def _record_upload_failure(
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """FastAPI lifespan to replace deprecated on_event hooks."""
+    old_python.warn(_VERSION)
     initialize_services(force=True)
     yield
     logger.info("Shutting down FLAMEHAVEN FileSearch API")
@@ -1384,9 +1403,7 @@ async def delete_store(
 # Metrics endpoints
 @app.get("/prometheus", tags=["Monitoring"])
 @limiter.limit("100/minute")
-async def prometheus_metrics(
-    request: Request, api_key: Optional[APIKeyInfo] = Depends(optional_api_key)
-):
+async def prometheus_metrics(request: Request, _: None = Depends(_metrics_access)):
     """
     Prometheus metrics endpoint (Rate limited: 100/min)
 
@@ -1402,8 +1419,6 @@ async def prometheus_metrics(
         - Error metrics
         - System metrics (CPU, memory, disk)
     """
-    _enforce_metrics_access(request, api_key)
-
     # Update stores count
     if searcher:
         stores = searcher.list_stores()
@@ -1416,17 +1431,13 @@ async def prometheus_metrics(
 
 @app.get("/metrics", response_model=MetricsResponse, tags=["Monitoring"])
 @limiter.limit("100/minute")
-async def get_metrics(
-    request: Request, api_key: Optional[APIKeyInfo] = Depends(optional_api_key)
-):
+async def get_metrics(request: Request, _: None = Depends(_metrics_access)):
     """
     Get enhanced service metrics with cache statistics (Rate limited: 100/min)
 
     Returns:
         Current metrics, configuration, system info, and cache statistics
     """
-    _enforce_metrics_access(request, api_key)
-
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
 
@@ -1458,11 +1469,9 @@ async def get_metrics(
     include_in_schema=False,
 )
 @limiter.limit("100/minute")
-async def get_api_metrics(
-    request: Request, api_key: Optional[APIKeyInfo] = Depends(optional_api_key)
-):
+async def get_api_metrics(request: Request, _: None = Depends(_metrics_access)):
     """Alias for /metrics — used by dashboard frontend."""
-    return await get_metrics(request, api_key)
+    return await get_metrics(request)
 
 
 # Root endpoint
@@ -1624,6 +1633,7 @@ def main():
         print("Prometheus: http://localhost:8000/prometheus (disabled by default)")
         return
 
+    old_python.refuse_public_server(host)
     config = Config.from_env()
     if config.llm_provider == "gemini" and not config.api_key:
         print("No language model: answers are the best passages of the documents.")

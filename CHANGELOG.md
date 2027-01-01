@@ -11,6 +11,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.10.1] - 2027-01-01
+
+For Python 3.8, 3.9 and 3.10, where pip installs no newer version. It says so. With Python
+3.11 or newer, install 1.12.1 or later instead.
+
+### Upgrade notes
+
+- **On Python 3.8 to 3.10 a server that other computers can reach does not start any more**
+  with `flamehaven-api`, unless `FLAMEHAVEN_ALLOW_UNSUPPORTED_PYTHON=1` is set. `HOST` is
+  `0.0.0.0` if it is not set, so that is the normal case. Use Python 3.11 or newer.
+- `/metrics` and `/prometheus` need an admin key also on the computer of the server, unless
+  `FLAMEHAVEN_METRICS_LOCAL_ACCESS=1` is set.
+
+### Security
+
+- Every start on Python 3.8 to 3.10 writes a warning to the log: this version and some of the packages it needs
+  get no fixes on this Python.
+- A reverse proxy on the computer of the server that adds no forwarding header let every
+  visitor read `/metrics` and `/prometheus` without a key.
+
+---
+
 ## [1.10.0] - 2026-12-28
 
 Closes a hole through which parts of private keys left the server, adds search for AI
