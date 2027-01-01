@@ -212,19 +212,31 @@ Read it with care: the 33 questions were written by the AI assistant that also m
 
 ### Vectors that know meaning
 
-The same with the vectors of a real model, `all-MiniLM-L6-v2` (English only, 384 values), in place of Ollama. Questions in English about the 178 short documents, `hybrid` search, right document first:
+The same questions with Ollama 0.40.26 and `embeddinggemma`, a model for more than 100 languages:
 
-| Questions | Words alone | v1.12.0 with the model | Now with the model |
-|---|---|---|---|
-| 27 in other words | 48% | 52% | 85% |
-| The group of 43 | 86% | 88% | 91% |
-| The group of 56 | 80% | 82% | 82% |
-| The group of 77 | 75% | 77% | 86% |
-| The group of 140 | 94% | 95% | 96% |
+| Way | Everyday words, v1.12.0 | Now |
+|---|---|---|
+| No model, `hybrid` | 45% | 64% |
+| A model, `hybrid` or streamed | 42% | 100% |
+| Passages for an agent, first 5 / first 20 | 52% / 79% | 88% / 97% |
 
-The groups hold the Korean questions too, for which this model is of no use. v1.12.0 gave the vectors of a model the small weight that fits the built-in ones, threw their hits away when they had few words of the question, and did not use them for passages at all. The new weights were chosen with these questions; from 0.3 to 0.6 the result hardly changes.
+And the 178 short documents, `hybrid` search, right document first:
 
-The numbers of this table come from a trial with a wrapper that is not in the repository, so they are not in `history.jsonl`. Not measured: any model through Ollama itself, and any model that knows Korean. `EMBEDDING_PROVIDER=ollama python benchmarks/run.py paths` does it on a computer with Ollama.
+| Questions | Built-in vectors | `embeddinggemma`, v1.12.0 | `embeddinggemma`, now | `nomic-embed-text`, now |
+|---|---|---|---|---|
+| 27 in other words, English | 48% | 48% | 93% | 70% |
+| 77 in Korean | 92% | 92% | 94% | 92% |
+| 41 in Korean with wrong spaces | 95% | 95% | 90% | 95% |
+| The group of 43 | 86% | 86% | 98% | 93% |
+| The group of 56 | 80% | 82% | 91% | 88% |
+| The group of 77 | 75% | 77% | 94% | 88% |
+| The group of 140 | 94% | 95% | 98% | 97% |
+
+v1.12.0 gave the vectors of a model the small weight that fits the built-in ones, threw their hits away when they had few words of the question, and did not use them for passages at all. The new weights were chosen with these questions and another model (`all-MiniLM-L6-v2`), not with this one; from 0.3 to 0.6 the result hardly changed.
+
+Two things to know. Questions that are a list of exact words can now lose the first place to a document about the same thing: that is the 90% with wrong spaces, two questions of 41. And a model that knows English only makes Korean worse: with the new weight, `nomic-embed-text` had the right document first in 71% instead of 92% of the 24 Korean questions in the group of 77. So `nomic-embed-text`, `mxbai-embed-large` and `all-minilm` no longer get that weight for questions in other scripts than Latin, and `embeddinggemma` is the default.
+
+Repeat it with `EMBEDDING_PROVIDER=ollama python benchmarks/run.py paths` or `accuracy` on a computer with Ollama. Not measured: whether the answers of a language model get better.
 
 ## Speed
 

@@ -28,7 +28,8 @@ class FakeServer:
         self.requests = 0
 
     def get(self, url, **kwargs):
-        return self._reply({"models": [{"name": "nomic-embed-text:latest"}]})
+        names = ("embeddinggemma:latest", "nomic-embed-text:latest")
+        return self._reply({"models": [{"name": name} for name in names]})
 
     def post(self, url, json, **kwargs):
         if self.down:

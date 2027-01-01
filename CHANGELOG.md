@@ -39,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - One ranking of passages for all. What a language model got to read was chosen in another
   way than the passages for an agent, and held the answer to questions in everyday words in
   39% of cases, where those for an agent had it in 79%. Now it is 82%
-  ([measured](docs/wiki/Benchmarks.md#the-same-questions-on-every-way-to-search)).
+  ([measured](docs/wiki/Benchmarks.md#the-same-questions-on-every-way-to-search)). With
+  `embeddinggemma` from Ollama it is 100%, 42% before.
 
 ### Fixed
 
