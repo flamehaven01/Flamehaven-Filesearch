@@ -6,7 +6,7 @@ FROM python:3.13-slim
 
 # Metadata
 LABEL maintainer="Flamehaven Team"
-LABEL version="1.10.0"
+LABEL version="1.10.1"
 LABEL description="Flamehaven FileSearch with Semantic Search (DSP v2.0)"
 LABEL phase="Phase 2 - Semantic Resonance"
 

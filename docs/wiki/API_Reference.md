@@ -358,7 +358,7 @@ engine could not start.
 ```json
 {
   "status": "healthy",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "uptime_seconds": 3600.0,
   "uptime_formatted": "1h 0m 0s",
   "uptime": "1h 0m 0s",

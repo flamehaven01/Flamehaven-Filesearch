@@ -136,6 +136,7 @@ def test_cli_help_output(monkeypatch, capsys):
 
 
 def test_cli_invokes_uvicorn(monkeypatch):
+    monkeypatch.setenv("FLAMEHAVEN_ALLOW_UNSUPPORTED_PYTHON", "1")
     monkeypatch.setenv("GEMINI_API_KEY", "dummy-key")
     monkeypatch.setattr(sys, "argv", ["flamehaven-api"])
     called = {}

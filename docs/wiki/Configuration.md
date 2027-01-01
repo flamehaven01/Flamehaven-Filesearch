@@ -143,6 +143,8 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `UPLOAD_RATE_LIMIT` | e.g. `30/minute` | `export UPLOAD_RATE_LIMIT="30/minute"` |
 | `SEARCH_RATE_LIMIT` | e.g. `200/minute` |  |
 | `FLAMEHAVEN_METRICS_ENABLED` | Enable `/metrics` + `/prometheus` (default: off) | `export FLAMEHAVEN_METRICS_ENABLED=1` |
+| `FLAMEHAVEN_METRICS_LOCAL_ACCESS` | `/metrics` + `/prometheus` without a key for programs on the computer of the server (default: off) | `export FLAMEHAVEN_METRICS_LOCAL_ACCESS=1` |
+| `FLAMEHAVEN_ALLOW_UNSUPPORTED_PYTHON` | Start a server that other computers can reach, although this Python gets no fixes (default: off) | `export FLAMEHAVEN_ALLOW_UNSUPPORTED_PYTHON=1` |
 | `HOST`, `PORT`, `WORKERS`, `RELOAD` | CLI runtime options |  |
 | `VECTOR_BACKEND` | Vector store backend (`memory` or `postgres`) | `export VECTOR_BACKEND=postgres` |
 | `VECTOR_INDEX_BACKEND` | Vector backend (`brute` or `hnsw`) | `export VECTOR_INDEX_BACKEND=hnsw` |
