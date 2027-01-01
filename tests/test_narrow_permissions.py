@@ -159,7 +159,9 @@ def _entries(caplog):
 
 
 def test_the_log_says_who_did_what_to_which_document(server, caplog):
-    logging.getLogger().setLevel(logging.ERROR)  # a quiet server log
+    # a quiet server log; caplog puts the level back
+    caplog.set_level(logging.ERROR)
+    caplog.handler.setLevel(logging.NOTSET)
     uri = _uri()
     _document_calls(server, _key("search"))
     _document_calls(server, _key("documents:read", "documents:delete"))
