@@ -116,11 +116,14 @@ class _FolderLock:
     def _open(cls, folder: Path) -> Optional[int]:
         path = folder / ".lock"
         try:
-            try:
-                file = os.open(path, os.O_RDWR | os.O_CREAT, 0o640)
-            except PermissionError:  # of another user
-                file = os.open(path, os.O_RDONLY)
+            file = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         except OSError as exc:
+            if isinstance(exc, PermissionError) and path.exists():
+                raise PersistPathInUse(
+                    f"PERSIST_PATH {folder} belongs to another user: whether a "
+                    f"process uses it cannot be seen, because {path} cannot be "
+                    "opened. Run as that user, or use another folder."
+                ) from None
             logger.warning("[Persist] %s is not locked: %s", folder, exc)
             return None
         try:

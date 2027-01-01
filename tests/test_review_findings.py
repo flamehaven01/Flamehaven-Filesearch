@@ -311,6 +311,18 @@ def test_file_system_without_locks_works_as_before(tmp_path, monkeypatch, caplog
     assert "is not locked" in caplog.text
 
 
+def test_lock_of_another_user_is_respected(tmp_path, monkeypatch):
+    def denied(path, *args):
+        raise PermissionError(13, "Permission denied")
+
+    (tmp_path / "stores").mkdir()
+    monkeypatch.setattr(os, "open", denied)
+    FlamehavenPersistence(str(tmp_path)).release()  # only the folder is read-only
+    (tmp_path / ".lock").write_bytes(b"")
+    with pytest.raises(PersistPathInUse, match="another user"):
+        FlamehavenPersistence(str(tmp_path))
+
+
 def test_server_waits_for_the_folder_and_then_stops(tmp_path, monkeypatch):
     from flamehaven_filesearch import api
 
