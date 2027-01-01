@@ -2,7 +2,6 @@
 Minimal import test - No dependencies, just syntax verification
 """
 
-import os
 import sys
 from pathlib import Path
 
@@ -43,7 +42,6 @@ except Exception as e:
 
 print("[5/6] Testing config import...")
 try:
-    os.environ["GOOGLE_API_KEY"] = "test-key-bypass"
     from flamehaven_filesearch import config  # noqa: F401
 
     print("  [+] PASS")

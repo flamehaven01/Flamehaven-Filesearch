@@ -66,7 +66,6 @@ print("  [+] PASS\n")
 print("TEST 5: FlamehavenFileSearch (offline mode)")
 import os
 
-os.environ["GOOGLE_API_KEY"] = "test-bypass"
 
 from flamehaven_filesearch.core import FlamehavenFileSearch
 
