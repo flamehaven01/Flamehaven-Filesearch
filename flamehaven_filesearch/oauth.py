@@ -127,6 +127,9 @@ def oauth_permissions(
         "filesearch:upload": "upload",
         "filesearch:stores": "stores",
         "filesearch:admin": "admin",
+        # Only with the prefix: other programs also name a scope "documents:read"
+        "filesearch:documents:read": "documents:read",
+        "filesearch:documents:delete": "documents:delete",
     }
 
     for scope in oauth_info.scopes:

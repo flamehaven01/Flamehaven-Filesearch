@@ -10,7 +10,9 @@ Provides:
 
 import hashlib
 import ipaddress
+import json
 import logging
+import os
 import time
 from collections import OrderedDict
 from datetime import datetime, timezone
@@ -34,6 +36,11 @@ from .oauth import (
 from .usage_middleware import quota_refusal
 
 logger = logging.getLogger(__name__)
+
+# Who opened or deleted which document. It has a level of its own, so that a quieter
+# server log does not drop it
+audit_logger = logging.getLogger("flamehaven_filesearch.audit")
+audit_logger.setLevel(logging.INFO)
 
 
 class RequestContext:
@@ -153,7 +160,10 @@ def is_local_request(request: Request) -> bool:
     """
     if not _is_loopback(client_address(request)):
         return False
-    if any(name in request.headers for name in ("x-forwarded-for", "forwarded")):
+    if any(
+        name.startswith("x-forwarded-") or name in ("forwarded", "x-real-ip", "via")
+        for name in request.headers.keys()
+    ):
         return False
     if not _is_local_name(request.headers.get("host", "")):
         return False
@@ -304,6 +314,91 @@ def require_permission(permission: str):
         return api_key
 
     return permission_checker
+
+
+READ_DOCUMENTS = "documents:read"
+DELETE_DOCUMENTS = "documents:delete"
+# What opened and deleted documents in 1.12.0
+_FORMER_PERMISSION = {READ_DOCUMENTS: "search", DELETE_DOCUMENTS: "stores"}
+
+
+def switched_on(value: Optional[str]) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def legacy_document_access() -> bool:
+    """True if "search" and "stores" are to open and delete documents as in 1.12.0"""
+    return switched_on(os.getenv("FLAMEHAVEN_LEGACY_DOCUMENT_ACCESS"))
+
+
+def document_grant(api_key: APIKeyInfo, permission: str) -> Optional[str]:
+    """The permission of the key that allows this; None: nothing does."""
+    held = api_key.permissions or []
+    for name in (permission, "admin"):
+        if name in held:
+            return name
+    former = _FORMER_PERMISSION[permission]
+    return former if former in held and legacy_document_access() else None
+
+
+def audit(
+    request: Request,
+    api_key: APIKeyInfo,
+    action: str,
+    outcome: str,
+    store: str,
+    uri: Optional[str] = None,
+    granted_by: Optional[str] = None,
+) -> None:
+    """Write to the log who did what to which document."""
+    entry = {
+        "action": action,
+        "outcome": outcome,
+        "key_id": api_key.id,
+        "key_name": api_key.name,
+        "user_id": api_key.user_id,
+        "store": store,
+        "uri": uri,
+        "granted_by": granted_by,
+        "address": client_address(request),
+        "request_id": getattr(request.state, "request_id", None),
+    }
+    # JSON also in the readable log: no name can begin a line of its own
+    audit_logger.log(
+        logging.WARNING if outcome == "refused" else logging.INFO,
+        "AUDIT %s",
+        json.dumps(entry),
+        extra={"audit": entry},
+    )
+
+
+def require_document_permission(permission: str, action: str):
+    """
+    Dependency for the routes of single documents: the key needs the permission, and
+    the store if it is limited to some. A refusal is written to the audit log.
+    """
+
+    async def checker(
+        request: Request, api_key: APIKeyInfo = Depends(get_current_api_key)
+    ) -> APIKeyInfo:
+        store = request.query_params.get("store", "default")
+        uri = request.query_params.get("uri")
+        granted_by = document_grant(api_key, permission)
+        if not granted_by:
+            audit(request, api_key, action, "refused", store, uri)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permission '{permission}' required",
+            )
+        try:
+            require_store(api_key, store)
+        except HTTPException:
+            audit(request, api_key, action, "refused", store, uri)
+            raise
+        request.state.granted_by = granted_by
+        return api_key
+
+    return checker
 
 
 async def optional_api_key(request: Request) -> Optional[APIKeyInfo]:

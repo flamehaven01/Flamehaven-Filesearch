@@ -127,7 +127,7 @@ function keyForm(title, text, kind) {
   input.focus();
 }
 
-const HOME = { search: "./", upload: "documents.html", stores: "documents.html", admin: "keys.html" };
+const HOME = { search: "./", "documents:read": "documents.html", upload: "documents.html", stores: "documents.html", admin: "keys.html" };
 
 // Waits until it is known what the key may do and shows only that. The promise
 // stays open if the page is not for this key: nothing after it runs.
