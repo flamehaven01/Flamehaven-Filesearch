@@ -4,6 +4,7 @@ All numbers on this page come from [`benchmarks/history.jsonl`](../../benchmarks
 
 ```bash
 python benchmarks/run.py accuracy
+python benchmarks/run.py paths
 python benchmarks/run.py speed
 python benchmarks/run.py attacks
 python benchmarks/run.py dogfood
@@ -58,7 +59,7 @@ The questions about Wikipedia and 38 of those about papers were not used for the
 
 What does not work well:
 
-- **Other words for the same thing.** About half of such questions are answered. The built-in vectors compare spelling, not meaning. What helps: [your own synonyms](Hybrid_Search.md#your-own-synonyms), or an AI that [asks again in other words](Search_for_AI_Agents.md). Ollama embeddings are built in, but were not measured.
+- **Other words for the same thing.** About half of such questions are answered. The built-in vectors compare spelling, not meaning. What helps: [your own synonyms](Hybrid_Search.md#your-own-synonyms), or an AI that [asks again in other words](Search_for_AI_Agents.md). Or [the vectors of a model](#vectors-that-know-meaning).
 - **Questions that no document answers** still get documents, see below.
 
 ### Is the answer in the store at all?
@@ -193,6 +194,37 @@ The first row shows that it works, not how much it helps: how often people ask a
 | Without an answer in the documents | 16 | 16 said so | |
 
 Limits: with 48 questions the true share of errors can still be up to about 6%. The five answers that needed other wordings were all in famous English texts, which the model knows by heart, so this does not show how well it works with documents that it has never seen. Smaller models were not tested, and the questions were written by the same model that answered.
+
+## The same questions on every way to search
+
+`paths`, new after v1.12.0. Does what is handed over hold the sentence with the answer? Five long documents, one of them the Korean constitution, and 202 questions: 19 in the words of the document, 33 in everyday words, and 150 that are six words out of a random sentence. Built-in vectors, no language model: for the rows "model" a program in its place keeps what it was given to read.
+
+| Way | Everyday words, v1.12.0 | Now | Same words, v1.12.0 | Now |
+|---|---|---|---|---|
+| No model, `keyword` / `semantic` / `hybrid` | 42% / 27% / 45% | the same | 95% / 100% / 100% | the same |
+| A model, `keyword` / `semantic` / `hybrid` | 36% / 21% / 39% | 82% / 82% / 82% | 89% / 100% / 95% | 100% / 100% / 100% |
+| A model, streamed | 39% | 82% | 95% | 100% |
+| Passages for an agent, first 5 / first 20 | 52% / 79% | the same | 100% / 100% | the same |
+
+Until v1.12.0 a model got five passages, chosen in another way than those for an agent, and so saw the answer less often than a program that asked for passages. Now both get the same ranking. The price: the model reads 15,600 instead of 2,800 characters on average, which takes longer and costs more with a paid one. `LLM_CONTEXT_TOKENS` limits it.
+
+Read it with care: the 33 questions were written by the AI assistant that also made the change, before the first measurement, and five documents are few. With 30 documents the same questions gave 33% before and 61% after with `hybrid`. Whether a model then answers better was not measured.
+
+### Vectors that know meaning
+
+The same with the vectors of a real model, `all-MiniLM-L6-v2` (English only, 384 values), in place of Ollama. Questions in English about the 178 short documents, `hybrid` search, right document first:
+
+| Questions | Words alone | v1.12.0 with the model | Now with the model |
+|---|---|---|---|
+| 27 in other words | 48% | 52% | 85% |
+| The group of 43 | 86% | 88% | 91% |
+| The group of 56 | 80% | 82% | 82% |
+| The group of 77 | 75% | 77% | 86% |
+| The group of 140 | 94% | 95% | 96% |
+
+The groups hold the Korean questions too, for which this model is of no use. v1.12.0 gave the vectors of a model the small weight that fits the built-in ones, threw their hits away when they had few words of the question, and did not use them for passages at all. The new weights were chosen with these questions; from 0.3 to 0.6 the result hardly changes.
+
+Not measured: any model through Ollama itself, and any model that knows Korean. `EMBEDDING_PROVIDER=ollama python benchmarks/run.py paths` does it on a computer with Ollama.
 
 ## Speed
 

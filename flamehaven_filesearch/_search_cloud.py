@@ -4,7 +4,7 @@ Extracted from core.py. Eliminates duplicated param/store/vector/driftlock block
 """
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ._search_local import VECTOR_HITS, VECTOR_HITS_HYBRID
 from .guard import AnswerFilter, clean_text
@@ -58,6 +58,21 @@ class CloudSearchMixin:
         return self.embedding_generator.generate(
             question, self._word_importance(store_name)
         )
+
+    def _vector_hits(
+        self, store_name: str, query: str, refined: str, backend: str, top_k: int
+    ) -> Tuple[list, list]:
+        """
+        The nearest vectors, and more of them if they know meaning, else none.
+
+        A model reads the question as it was asked. The built-in vectors compare words,
+        so they get the ones that count.
+        """
+        meaning_hits = self._meaning_hits(store_name, query, backend)
+        if meaning_hits:
+            return meaning_hits[:top_k], meaning_hits
+        vector = self._question_vector(store_name, refined)
+        return self._query_vector_backend(store_name, vector, backend, top_k), []
 
     def _query_vector_backend(
         self,
@@ -174,13 +189,13 @@ class CloudSearchMixin:
         refined = intent.refined_query
         logger.info("[>] Query: %s -> %s", query, refined)
 
-        semantic_results = []
+        semantic_results, meaning_hits = [], []
         backend_choice = self._resolve_vector_backend(vector_backend)
         if search_mode in ["semantic", "hybrid"]:
-            q_vec = self._question_vector(store_name, refined)
-            semantic_results = self._query_vector_backend(
+            semantic_results, meaning_hits = self._vector_hits(
                 store_name,
-                q_vec,
+                query,
+                refined,
                 backend_choice,
                 VECTOR_HITS_HYBRID if search_mode == "hybrid" else VECTOR_HITS,
             )
@@ -194,6 +209,7 @@ class CloudSearchMixin:
                 search_mode=search_mode,
                 intent=intent,
                 semantic_results=semantic_results,
+                meaning_hits=meaning_hits,
             )
             with self._index_lock:
                 return self._add_missing_words(store_name, result, query, refined)
@@ -209,6 +225,7 @@ class CloudSearchMixin:
                     search_mode=search_mode,
                     semantic_results=semantic_results,
                     vector_backend=backend_choice,
+                    by_meaning=bool(meaning_hits),
                 )
                 return self._add_missing_words(store_name, result, query, refined)
 
@@ -267,17 +284,16 @@ class CloudSearchMixin:
         refined = intent.refined_query
 
         if self._use_provider_rag and self._llm_provider:
-            hits = self._query_vector_backend(
+            hits, meaning_hits = self._vector_hits(
                 store_name,
-                self._question_vector(store_name, refined),
+                query,
+                refined,
                 self._resolve_vector_backend(None),
                 VECTOR_HITS_HYBRID,
             )
-            with self._index_lock:
-                docs, _, _ = self._retrieve_for_prompt(
-                    store_name, refined, intent, "hybrid", hits
-                )
-            prompt = self._build_rag_prompt(query, docs)
+            prompt, *_ = self._prompt_for(
+                query, store_name, max_tokens, "hybrid", intent, hits, meaning_hits
+            )
             answer = self._llm_provider.stream(prompt, max_tokens, temperature)
             yield from AnswerFilter([prompt]).stream(answer)
             return

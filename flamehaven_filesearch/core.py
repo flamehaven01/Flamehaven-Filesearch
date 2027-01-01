@@ -30,6 +30,7 @@ from .vector_store import create_vector_store
 from ._documents import DocumentMixin
 from ._ingest import IngestMixin
 from ._passages import PassageMixin
+from ._retrieval import RetrievalMixin
 from ._search_local import LocalSearchMixin
 from ._search_cloud import CloudSearchMixin
 
@@ -52,7 +53,8 @@ class _SavedVectors:
         vector = self._saved.get(key)
         if vector is None:
             vector = self._generator.generate(text)
-        self._used[key] = vector
+        if len(vector) == self._file.dim:
+            self._used[key] = vector
         return vector
 
     def tidy(self) -> None:
@@ -62,7 +64,12 @@ class _SavedVectors:
 
 
 class FlamehavenFileSearch(
-    IngestMixin, LocalSearchMixin, CloudSearchMixin, PassageMixin, DocumentMixin
+    IngestMixin,
+    RetrievalMixin,
+    LocalSearchMixin,
+    CloudSearchMixin,
+    PassageMixin,
+    DocumentMixin,
 ):
     """
     FLAMEHAVEN FileSearch - Open source semantic document search
@@ -208,10 +215,14 @@ class FlamehavenFileSearch(
         if not self._use_native_client and "default" not in self.stores:
             self.create_store("default")
 
-        # Only for the built-in vectors: another provider may answer with a
-        # substitute, which must not be kept
+        # The vectors of a model only if it answers now: its name then stands for
+        # vectors of this length, and a substitute has another one and is not kept
         self._vector_file: Optional[VectorFile] = None
-        if self._persistence and type(self.embedding_generator) is EmbeddingGenerator:
+        if self._persistence and (
+            type(self.embedding_generator) is EmbeddingGenerator
+            or getattr(self.embedding_generator, "KNOWS_MEANING", False) is True
+            and self.embedding_generator.vector_dim != EmbeddingGenerator.VECTOR_DIM
+        ):
             self._vector_file = self._persistence.vector_file(
                 self.embedding_generator.MODEL_ID, self.embedding_generator.vector_dim
             )

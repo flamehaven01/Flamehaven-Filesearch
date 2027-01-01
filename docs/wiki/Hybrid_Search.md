@@ -105,6 +105,8 @@ Limits:
 score(d) = sum over lists L of [ weight_L * score_L(d) / best score in L ]
 ```
 
+- With the vectors of a model (`EMBEDDING_PROVIDER=ollama`) the weights are others, see
+  [Architecture.md](Architecture.md#2a-hybrid-search).
 - Weights: BM25 1.0, vectors 0.3. The vectors are hashes of words and parts of words,
   not of meaning. With equal weights the right document came first less often than
   with BM25 alone.

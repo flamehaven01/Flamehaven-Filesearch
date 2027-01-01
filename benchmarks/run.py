@@ -2,6 +2,7 @@
 Measure this checkout, or an older version with --ref, and record the result.
 
     python benchmarks/run.py accuracy            right document for known questions
+    python benchmarks/run.py paths               the answer, on every way to search
     python benchmarks/run.py speed               upload and search times
     python benchmarks/run.py dogfood [FOLDER]    a real server, used over HTTP
     python benchmarks/run.py attacks             known attacks on a real server
@@ -136,6 +137,99 @@ def accuracy(args, work):
         "sets": args.sets,
         "questions": hashlib.sha256(raw).hexdigest()[:12],
     }
+
+
+# ------------------------------------------------------------------------ paths
+
+
+class Reader:
+    """In place of a language model: keeps what it was given to read."""
+
+    provider_name = "reader"
+    given = ""
+
+    def generate(self, prompt, max_tokens, temperature):
+        self.given = prompt.split("\n\nThe documents end here")[0]
+        return "read"
+
+    def stream(self, prompt, max_tokens, temperature):
+        yield self.generate(prompt, max_tokens, temperature)
+
+
+def paths(args, work):
+    """
+    Whether the sentence with the answer is in what each way to search hands over.
+
+    The same long documents and questions for all: an answer without a model, what a
+    model gets to read, and passages for an agent. EMBEDDING_PROVIDER=ollama measures
+    the vectors of a model, if Ollama runs here.
+    """
+    folder = ROOT / "benchmarks" / "long"
+    data = json.loads((folder / "questions.json").read_text(encoding="utf-8"))
+    files = sorted(p for p in folder.iterdir() if p.suffix in (".md", ".txt"))
+    asked = [(q["kind"], q["question"], q["answer"]) for q in data]
+    for sentence, words in half_sentences(files, 150):
+        asked.append(("half_remembered", words, sentence))
+    # Given by hand, as the server does it: LLM_PROVIDER would need a real one
+    searcher = offline_search(
+        embedding_provider=os.getenv("EMBEDDING_PROVIDER", "dsp"),
+        ollama_embedding_model=os.getenv("OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"),
+    )
+    for path in files:
+        assert searcher.upload_file(str(path), "bench")["status"] == "success"
+    reader = searcher._llm_provider = Reader()
+
+    def without_model(question, mode):
+        searcher._use_provider_rag = False
+        found = searcher.search(question, "bench", search_mode=mode)
+        return " ".join(part["text"] for part in found.get("passages") or [])
+
+    def for_model(question, mode):
+        searcher._use_provider_rag = True
+        if mode == "stream":
+            list(searcher.search_stream(question, "bench"))
+        else:
+            searcher.search(question, "bench", search_mode=mode)
+        return reader.given
+
+    def for_agent(question, count):
+        found = searcher.find_passages(question, "bench")["passages"]
+        return " ".join(part["text"] for part in found[:count])
+
+    ways = {f"no model, {mode}": (without_model, mode) for mode in MODES}
+    ways.update({f"model, {m}": (for_model, m) for m in (*MODES, "stream")})
+    ways.update({f"agent, first {n}": (for_agent, n) for n in (5, 20)})
+    result = {}
+    for name, (way, argument) in ways.items():
+        shown, signs = {}, []
+        for kind, question, answer in asked:
+            text = " ".join(way(question, argument).split())
+            signs.append(len(text))
+            shown.setdefault(kind, []).append(" ".join(answer.split()) in text)
+            if args.misses and not shown[kind][-1] and kind != "half_remembered":
+                print(name, "|", kind, "|", question)
+        result[name] = {kind: percent(sum(v), len(v)) for kind, v in shown.items()}
+        result[name]["signs"] = round(statistics.mean(signs))
+        print(name, result[name])
+    vectors = searcher.embedding_generator
+    return result, {
+        "vectors": vectors.MODEL_ID if vectors.vector_dim != 1000 else "built-in",
+        "questions": hashlib.sha256(repr(asked).encode()).hexdigest()[:12],
+    }
+
+
+def half_sentences(files, count):
+    """(a random sentence, six of its words in order)."""
+    rng = random.Random(5)
+    sentences = []
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        parts = re.split(r"(?<=[.!?])\s+", text)
+        sentences += [s for s in parts if 8 <= len(s.split()) < 40]
+    for sentence in rng.sample(sentences, count):
+        words = sentence.split()
+        chosen = sorted(rng.sample(range(len(words)), 6))
+        yield sentence, " ".join(words[i] for i in chosen)
 
 
 # ------------------------------------------------------------------------ speed
@@ -533,6 +627,8 @@ def show(kind):
         code = line["commit"] or "unknown version"
         if line["uncommitted"]:
             code += "+" + line["code"][:4]  # changes that are not committed
+        if line["kind"] == "paths":
+            parts = [f"{w} {r['other_words']}%" for w, r in result.items()]
         if "low_confidence" in result:
             unsure = result["low_confidence"]
             parts.append(f"unsure: right {unsure['right']}% wrong {unsure['wrong']}%")
@@ -564,12 +660,12 @@ def with_old_code(ref, argv, work):
 def options():
     parser = argparse.ArgumentParser(description=(__doc__ or "").strip().split("\n")[0])
     sub = parser.add_subparsers(dest="kind", required=True)
-    for name in ("accuracy", "speed", "dogfood", "attacks", "tests"):
+    for name in ("accuracy", "paths", "speed", "dogfood", "attacks", "tests"):
         part = sub.add_parser(name)
         part.add_argument("--note", help="a remark to keep with the result")
         if name != "tests":
             part.add_argument("--ref", help="measure this commit or tag instead")
-        if name in ("accuracy", "dogfood"):
+        if name in ("accuracy", "paths", "dogfood"):
             part.add_argument("--misses", action="store_true", help="print them")
         if name == "accuracy":
             sets = ["first", "second", "third", "fourth", "spacing"]
@@ -586,7 +682,7 @@ def options():
         if name == "tests":
             jobs = max(1, (os.cpu_count() or 2) - 2)
             part.add_argument("--jobs", type=int, default=jobs)
-    kinds = ["accuracy", "speed", "dogfood", "attacks", "tests", "probe"]
+    kinds = ["accuracy", "paths", "speed", "dogfood", "attacks", "tests", "probe"]
     sub.add_parser("show").add_argument("kind_shown", nargs="?", choices=kinds)
     return parser.parse_args()
 
@@ -610,7 +706,7 @@ def main():
             os.environ["PYTHONPATH"] = str(ROOT)
         logging.disable(logging.CRITICAL)
         measure = {"accuracy": accuracy, "speed": speed}
-        measure.update(dogfood=dogfood, attacks=attacks, tests=tests)
+        measure.update(paths=paths, dogfood=dogfood, attacks=attacks, tests=tests)
         result, about = measure[args.kind](args, work)
         if args.note:
             about["note"] = args.note

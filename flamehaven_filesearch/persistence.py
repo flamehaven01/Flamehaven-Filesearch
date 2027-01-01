@@ -291,7 +291,9 @@ class VectorFile:
     """
 
     def __init__(self, root: Path, model: str, dim: int):
-        self.path = root / f"vectors-{model}-int8.bin"
+        # Names of models can have signs that file names cannot
+        self.path = root / f"vectors-{re.sub('[^A-Za-z0-9._-]', '_', model)}-int8.bin"
+        self.dim = dim
         self._row = np.dtype([("key", "V16"), ("vector", "i1", (dim,))])
         self._lock = threading.Lock()
         for other in root.glob("vectors-*.bin"):
@@ -320,7 +322,11 @@ class VectorFile:
 
     def write(self, vectors: Iterable[Tuple[bytes, Any]], append: bool = True) -> None:
         """Add rows, or replace all of them."""
-        rows = np.array([(k, quantize(v)) for k, v in vectors], dtype=self._row)
+        # A model that did not answer was replaced by vectors of another length
+        rows = np.array(
+            [(k, quantize(v)) for k, v in vectors if len(v) == self.dim],
+            dtype=self._row,
+        )
         try:
             with self._lock:
                 if append:

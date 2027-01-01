@@ -213,7 +213,12 @@ class OllamaProvider(AbstractLLMProvider):
     Requires: Ollama running at base_url (default http://localhost:11434)
     """
 
-    def __init__(self, model: str, base_url: str = "http://localhost:11434") -> None:
+    def __init__(
+        self,
+        model: str,
+        base_url: str = "http://localhost:11434",
+        context_tokens: int = 8192,
+    ) -> None:
         try:
             import httpx
 
@@ -224,6 +229,7 @@ class OllamaProvider(AbstractLLMProvider):
             )
         self._model = model
         self._url = base_url.rstrip("/")
+        self._context_tokens = context_tokens
 
     @property
     def provider_name(self) -> str:
@@ -238,6 +244,7 @@ class OllamaProvider(AbstractLLMProvider):
                     "prompt": prompt,
                     "stream": False,
                     "options": {
+                        "num_ctx": self._context_tokens,
                         "num_predict": max_tokens,
                         "temperature": temperature,
                     },
@@ -259,6 +266,7 @@ class OllamaProvider(AbstractLLMProvider):
                 "prompt": prompt,
                 "stream": True,
                 "options": {
+                    "num_ctx": self._context_tokens,
                     "num_predict": max_tokens,
                     "temperature": temperature,
                 },
@@ -316,6 +324,7 @@ def create_llm_provider(config: "Config") -> AbstractLLMProvider:
         return OllamaProvider(
             model=config.local_model,
             base_url=config.ollama_base_url,
+            context_tokens=config.context_tokens(),
         )
 
     raise ValueError(

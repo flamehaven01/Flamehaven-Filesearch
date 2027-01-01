@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import quote, unquote
 
+from ._retrieval import MEANING_WEIGHT, spread
 from .engine.hybrid_search import BM25, _stem, score_fusion, unspaced
 from .engine.lang_processor import COMMON_WORDS
 from .engine.letters import SIGNS, plain
@@ -791,9 +792,18 @@ class LocalSearchMixin:
         return " ".join(parts).strip()
 
     def _run_hybrid_rerank(
-        self, store_name: str, query: str, semantic_results: List
+        self,
+        store_name: str,
+        query: str,
+        semantic_results: List,
+        by_meaning: bool = False,
     ) -> List[Dict[str, Any]]:
-        """BM25 + ChronosGrid semantic -> one ranking -> resolved docs."""
+        """
+        BM25 + ChronosGrid semantic -> one ranking -> resolved docs.
+
+        Args:
+            by_meaning: The vectors are from a model that knows what words mean.
+        """
         self._refresh_bm25(store_name)
 
         # alpha->0 (keyword-dominant): expand BM25 pool; alpha->1: contract it.
@@ -804,8 +814,13 @@ class LocalSearchMixin:
         bm25_ranked = self._collect_bm25_ranked(store_name, query, bm25_top_k)
         sem_ranked = self._collect_sem_ranked(store_name, semantic_results, query)
 
+        weights = [1.0, _VECTOR_WEIGHT]
+        if by_meaning:
+            sem_ranked = spread(sem_ranked)
+            words = self._weight_of_words(store_name, query, bm25_ranked)
+            weights = [words, MEANING_WEIGHT]
         fused = score_fusion(
-            [bm25_ranked, sem_ranked], [1.0, _VECTOR_WEIGHT], self.config.max_sources
+            [bm25_ranked, sem_ranked], weights, self.config.max_sources
         )
         fused = self._cluster_ranked_entries(store_name, fused, max_per_cluster=2)
 
@@ -892,6 +907,7 @@ class LocalSearchMixin:
         search_mode: str = "keyword",
         semantic_results: Optional[List] = None,
         vector_backend: Optional[str] = None,
+        by_meaning: bool = False,
     ) -> Dict[str, Any]:
         """Keyword / hybrid / semantic local fallback search."""
         semantic_results = self._hits_without_keys(store_name, semantic_results or [])
@@ -976,17 +992,18 @@ class LocalSearchMixin:
                 fused_docs, confidence = exact_note
             else:
                 fused_docs = self._run_hybrid_rerank(
-                    store_name, query, semantic_results
+                    store_name, query, semantic_results, by_meaning=by_meaning
                 )
                 confidence = self._confidence(
                     store_name, fused_docs, query, exact_note_query
                 )
             verdict = quality_gate.evaluate(confidence)
+            # Few words in common is what a hit by meaning looks like: keep it
             backstop_docs = (
                 self._lexical_backstop_docs(
                     store_name, query, docs, limit=self.config.max_sources
                 )
-                if verdict == "INHIBIT"
+                if verdict == "INHIBIT" and not by_meaning
                 else []
             )
 
@@ -1306,15 +1323,17 @@ class LocalSearchMixin:
     def _build_rag_prompt(self, query: str, docs: List[Dict[str, Any]]) -> str:
         """Build a context-grounded RAG prompt."""
         parts = []
-        for doc in docs[: self.config.max_sources]:
-            content = self._contextual_doc_text(
-                doc,
-                include_context=True,
-                max_chars=_PROMPT_CHARS_PER_DOC,
-            )
+        for doc in docs:
+            content = self._prompt_text(doc)
             if content:
                 parts.append((str(doc.get("title") or "document"), content))
         return build_prompt(query, parts) if parts else query
+
+    def _prompt_text(self, doc: Dict[str, Any]) -> str:
+        """A passage as the language model gets it."""
+        return self._contextual_doc_text(
+            doc, include_context=True, max_chars=_PROMPT_CHARS_PER_DOC
+        )
 
     def _best_passage(
         self, store_name: str, doc: Dict[str, Any], query: str
@@ -1341,10 +1360,18 @@ class LocalSearchMixin:
         intent: Any,
         search_mode: str,
         semantic_results: List,
+        meaning_hits: Optional[List] = None,
     ) -> Tuple[List[Dict[str, Any]], float, bool]:
         """
-        Documents to answer from: (docs, confidence, whether a title matched).
+        Passages to answer from: (passages, confidence, whether a title matched).
+
+        First the best of the best documents, as an answer without a model has them,
+        then the next best of all: the model finds the answer among them.
+
+        Args:
+            meaning_hits: Of _meaning_hits(); empty if the vectors compare spelling.
         """
+        hits = meaning_hits or []
         docs = (
             self._metadata_store.get_docs(store_name)
             if self._metadata_store
@@ -1359,7 +1386,7 @@ class LocalSearchMixin:
         )
         if search_mode == "hybrid":
             relevant_docs = self._run_hybrid_rerank(
-                store_name, refined, semantic_results
+                store_name, refined, semantic_results, by_meaning=bool(hits)
             )
         elif search_mode == "semantic":
             relevant_docs = self._resolve_semantic_docs(
@@ -1400,8 +1427,29 @@ class LocalSearchMixin:
             passage = self._best_passage(store_name, doc, refined)
             if passage not in passages:
                 passages.append(passage)
+        passages = self._with_more_passages(store_name, passages, refined, hits)
         passages = [self._without_keys(store_name, p) for p in passages]
         return passages, search_confidence, bool(exact_note)
+
+    def _prompt_for(
+        self,
+        query: str,
+        store_name: str,
+        max_tokens: int,
+        search_mode: str,
+        intent: Any,
+        semantic_results: List,
+        meaning_hits: Optional[List] = None,
+    ) -> Tuple[str, List[Dict[str, Any]], float, bool]:
+        """(prompt, the passages in it, confidence, whether a title matched)."""
+        refined = intent.refined_query if intent else query
+        with self._index_lock:  # not held while the model answers
+            passages, confidence, exact_note = self._retrieve_for_prompt(
+                store_name, refined, intent, search_mode, semantic_results, meaning_hits
+            )
+        passages = self._that_fit(query, passages, max_tokens)
+        prompt = self._build_rag_prompt(query, passages)
+        return prompt, passages, confidence, exact_note
 
     def _provider_search(
         self,
@@ -1412,16 +1460,19 @@ class LocalSearchMixin:
         search_mode: str,
         intent: Any,
         semantic_results: List,
+        meaning_hits: Optional[List] = None,
     ) -> Dict[str, Any]:
         """Local retrieval + external LLM (non-Gemini providers)."""
         refined = intent.refined_query if intent else query
-        with self._index_lock:  # not held while the model answers
-            relevant_docs, search_confidence, used_exact_note = (
-                self._retrieve_for_prompt(
-                    store_name, refined, intent, search_mode, semantic_results
-                )
-            )
-        prompt = self._build_rag_prompt(query, relevant_docs)
+        prompt, relevant_docs, search_confidence, used_exact_note = self._prompt_for(
+            query,
+            store_name,
+            max_tokens,
+            search_mode,
+            intent,
+            semantic_results,
+            meaning_hits,
+        )
         assert self._llm_provider is not None
         answer = self._llm_provider.generate(prompt, max_tokens, temperature)
         if not answer:
@@ -1440,6 +1491,11 @@ class LocalSearchMixin:
             "status": "success",
             "answer": answer,
             "sources": sources,
+            # All that the model was given: the answer can be from any of them
+            "evidence": [
+                {"title": d.get("title", ""), "uri": d.get("uri", "")}
+                for d in relevant_docs
+            ],
             "model": self._llm_provider.provider_name,
             "query": query,
             "refined_query": refined if (intent and intent.is_corrected) else None,

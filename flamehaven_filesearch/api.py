@@ -345,6 +345,8 @@ class SearchResponse(BaseModel):
     # The parts of the answer with the title and uri of the document that each is
     # from; absent if a language model wrote the answer
     passages: Optional[List[dict]] = None
+    # Title and uri of every passage that the language model was given
+    evidence: Optional[List[dict]] = None
 
     # Phase 2 additions
     refined_query: Optional[str] = None

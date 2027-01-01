@@ -98,6 +98,7 @@ class EmbeddingGenerator:
     # Vectors are kept on disk under this name: change it with the vectors
     MODEL_ID = f"dsp3-{VECTOR_DIM}"
 
+    KNOWS_MEANING = False  # words that are written alike are near each other
     COMMON_WEIGHT = 0.3  # of words like "the"; others have 1
 
     def __init__(self):
@@ -334,6 +335,17 @@ class OllamaEmbeddingProvider:
 
     DEFAULT_MODEL = "nomic-embed-text"
     CACHE_SIZE = 1024
+    BATCH_SIZE = 32
+    KNOWS_MEANING = True
+    # What stands before a document and before a question in the training of a model;
+    # without it, it finds less. Models that are not here get the text alone.
+    PREFIXES = {
+        "nomic-embed-text": ("search_document: ", "search_query: "),
+        "embeddinggemma": (
+            "title: none | text: ",
+            "task: search result | query: ",
+        ),
+    }
 
     def __init__(
         self,
@@ -342,7 +354,9 @@ class OllamaEmbeddingProvider:
         fallback: Optional["EmbeddingGenerator"] = None,
     ):
         self._model = model
-        self.MODEL_ID = f"ollama-{model}"
+        self._prefixes = self.PREFIXES.get(model.split(":")[0], ("", ""))
+        # Kept vectors are computed anew when this changes
+        self.MODEL_ID = f"ollama-{model}" + ("-prefixed" if any(self._prefixes) else "")
         self._base_url = base_url.rstrip("/")
         self._fallback = fallback or EmbeddingGenerator()
         self._vector_dim: Optional[int] = None  # discovered on first call
@@ -391,35 +405,27 @@ class OllamaEmbeddingProvider:
             logger.debug("[OllamaEmbed] Probe failed: %s", e)
             return False
 
-    def _call_api(self, text: str) -> Optional[Any]:
-        """Call Ollama /api/embeddings and return numpy array or None."""
+    def _call_api(self, texts: List[str]) -> Optional[List[Any]]:
+        """The vectors of the texts from Ollama /api/embed, or None."""
         if not self._requests_available:
             return None
         import requests
 
         try:
             r = requests.post(
-                f"{self._base_url}/api/embeddings",
-                json={"model": self._model, "prompt": text},
-                timeout=30,
+                f"{self._base_url}/api/embed",
+                json={"model": self._model, "input": texts},
+                timeout=30 + 5 * len(texts),
             )
             if r.status_code != 200:
                 logger.warning(
                     "[OllamaEmbed] API error %s: %s", r.status_code, r.text[:120]
                 )
                 return None
-            embedding = r.json().get("embedding")
-            if not embedding:
+            vectors = r.json().get("embeddings") or []
+            if len(vectors) != len(texts) or not all(vectors):
                 return None
-            if NUMPY_AVAILABLE:
-                import numpy as np
-
-                vec = np.array(embedding, dtype=np.float32)
-                norm = np.linalg.norm(vec)
-                if norm > 1e-10:
-                    vec = vec / norm
-                return vec
-            return embedding
+            return [EmbeddingGenerator._l2_normalize(vector) for vector in vectors]
         except Exception as e:
             logger.debug("[OllamaEmbed] API call failed: %s", e)
             return None
@@ -433,9 +439,9 @@ class OllamaEmbeddingProvider:
         if self._available is None:
             self._available = self._probe()
         if self._available:
-            test_vec = self._call_api("test")
-            if test_vec is not None:
-                dim = len(test_vec) if not NUMPY_AVAILABLE else int(test_vec.shape[0])
+            found = self._call_api(["test"])
+            if found:
+                dim = len(found[0])
                 self._vector_dim = dim
                 logger.info("[OllamaEmbed] Model '%s' ready — dim=%d", self._model, dim)
                 return self._vector_dim
@@ -459,22 +465,14 @@ class OllamaEmbeddingProvider:
         if self._available is False or self._consecutive_failures >= 3:
             return self._fallback.generate(text, importance)
 
-        # Cache lookup
-        prompt = text[:2000]  # Ollama models have context limits
-        cache_key = f"{self._model}:{prompt}"
-        cached = self._cache.get(cache_key)
+        # A question comes with the importance of its words, a document without
+        prompt = self._prompt(text, question=importance is not None)
+        cached = self._cache.get(prompt)
         if cached is not None:
             self._cache_hits += 1
             return cached
 
-        # Lazy probe on first real call
-        if self._available is None:
-            self._available = self._probe()
-            if self._available:
-                # Trigger vector_dim discovery
-                _ = self.vector_dim
-
-        if not self._available:
+        if not self._ready():
             logger.warning(
                 "[OllamaEmbed] Ollama unavailable — using DSP fallback. "
                 "Start Ollama and pull '%s' to enable neural embeddings.",
@@ -482,25 +480,41 @@ class OllamaEmbeddingProvider:
             )
             return self._fallback.generate(text, importance)
 
-        # Call API
         self._cache_misses += 1
-        vec = self._call_api(prompt)
-        if vec is None:
+        found = self._ask([prompt])
+        return found[0] if found else self._fallback.generate(text, importance)
+
+    def _prompt(self, text: str, question: bool) -> str:
+        """The text as the model was trained to get it."""
+        document_prefix, question_prefix = self._prefixes
+        # Ollama models have context limits
+        return (question_prefix if question else document_prefix) + text[:2000]
+
+    def _ready(self) -> bool:
+        """Whether Ollama has the model; asked once, before the first vector."""
+        if self._available is None:
+            self._available = self._probe()
+            if self._available:
+                _ = self.vector_dim
+        return self._available
+
+    def _ask(self, prompts: List[str]) -> Optional[List[Any]]:
+        """The vectors of the prompts, kept in the cache; None if Ollama fails."""
+        found = self._call_api(prompts)
+        if found is None:
             self._consecutive_failures += 1
             if self._consecutive_failures >= 3:
                 logger.warning(
                     "[OllamaEmbed] 3 consecutive failures — session fallback to DSP"
                 )
-            return self._fallback.generate(text, importance)
-
+            return None
         self._consecutive_failures = 0
-
-        # LRU-style cache eviction
-        with self._cache_lock:
-            if len(self._cache) >= self.CACHE_SIZE:
-                self._cache.pop(next(iter(self._cache)))
-            self._cache[cache_key] = vec
-        return vec
+        with self._cache_lock:  # LRU-style eviction
+            for prompt, vector in zip(prompts, found):
+                if len(self._cache) >= self.CACHE_SIZE:
+                    self._cache.pop(next(iter(self._cache)))
+                self._cache[prompt] = vector
+        return found
 
     def generate_image_bytes(self, image_bytes: bytes) -> Any:
         """Image embedding via DSP fallback (Ollama text-only models)."""
@@ -520,7 +534,15 @@ class OllamaEmbeddingProvider:
         )
 
     def batch_generate(self, texts: List[str]) -> List[Any]:
-        return [self.generate(t) for t in texts]
+        """The vectors of the passages of a document, with few requests."""
+        vectors: List[Any] = []
+        for start in range(0, len(texts), self.BATCH_SIZE):
+            batch = texts[start : start + self.BATCH_SIZE]
+            found = None
+            if all(batch) and self._consecutive_failures < 3 and self._ready():
+                found = self._ask([self._prompt(t, question=False) for t in batch])
+            vectors += found or [self.generate(text) for text in batch]
+        return vectors
 
     def get_cache_stats(self) -> Dict[str, Any]:
         total = self._cache_hits + self._cache_misses

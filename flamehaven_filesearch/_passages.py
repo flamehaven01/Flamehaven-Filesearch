@@ -14,15 +14,13 @@ import unicodedata
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
 from ._ingest import _NO_DATABASE
-from .engine.hybrid_search import BM25, score_fusion
+from ._retrieval import PASSAGES
+from .engine.hybrid_search import BM25
 from .engine.quality_gate import missing_words
 from .guard import clean_text, hide_keys
 
 logger = logging.getLogger(__name__)
 
-# In 795 questions the answer stood in the first 5 passages 627 times, in the first
-# 20 674 times, see docs/wiki/Benchmarks.md
-PASSAGES = 20
 # Bytes of one answer. The shell of an AI agent refused outputs from 30 kB on, and 20
 # passages have up to 50 kB in Korean; the rest leaves room for the question.
 _ANSWER_BYTES = 26_000
@@ -132,6 +130,9 @@ class PassageMixin:
         """
         The passages that have most words of the question, for the caller to read.
 
+        With the vectors of a model (EMBEDDING_PROVIDER=ollama) also those that mean
+        what the question means.
+
         Args:
             rewrites: The question again in words that a document may use. Each one
                 counts as much as the question.
@@ -142,21 +143,9 @@ class PassageMixin:
             return err
         texts = [clean_text(text) for text in (query, *rewrites)]
         refined = [self.intent_refiner.refine_intent(t).refined_query for t in texts]
+        hits = [self._meaning_hits(store_name, text) for text in texts]
         with self._index_lock:
-            self._refresh_bm25(store_name)
-            index, uris = self._bm25_indices[store_name]
-            parts = self._bm25_parts[store_name]
-            rankings = [
-                [
-                    hit
-                    for hit in hits
-                    if self._is_passage(uris[hit["id"]]) or uris[hit["id"]] not in parts
-                ]
-                for hits in (index.search(text, top_k=len(uris)) for text in refined)
-            ]
-            best = score_fusion(rankings, [1.0] * len(rankings), limit)
-            found = [self._get_doc_by_uri(store_name, uris[hit["id"]]) for hit in best]
-            waiting = [passage for passage in found if passage][skip:]
+            waiting = self._ranked_passages(store_name, refined, hits, limit)[skip:]
             passages: List[Dict[str, Any]] = []
             size = 0
             for passage in waiting:

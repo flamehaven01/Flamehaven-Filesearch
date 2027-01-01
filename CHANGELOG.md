@@ -9,7 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **A language model now reads up to 20 passages instead of 5**, about 15,000 characters. That
+  takes longer and costs more with a paid one. Ollama is asked for 8192 tokens, which needs
+  more memory than its usual 4096. Set `LLM_CONTEXT_TOKENS=4096` to get less.
+- With `EMBEDDING_PROVIDER=ollama` the vectors of `nomic-embed-text` and `embeddinggemma` are
+  computed once more at the first start. Ollama must be new enough to have `/api/embed`.
+
+### Added
+
+- `evidence` in answers of a language model: every passage that it was given.
+- `python benchmarks/run.py paths` asks the same questions on every way to search: without a
+  model, for a model, for an agent.
+
+### Changed
+
+- One ranking of passages for all. What a language model got to read was chosen in another
+  way than the passages for an agent, and held the answer to questions in everyday words in
+  39% of cases, where those for an agent had it in 79%. Now it is 82%
+  ([measured](docs/wiki/Benchmarks.md#the-same-questions-on-every-way-to-search)).
+
 ### Fixed
+
+- The vectors of a model (`EMBEDDING_PROVIDER=ollama`) had next to no effect: `hybrid` gave
+  them the small weight of the built-in ones and dropped their hits when they had few words
+  of the question, `/api/passages` did not use them, and the model got keywords instead of the question.
+  They were also computed one by one, and all of them again at every start.
+- Ollama cut off long prompts without a word. It is now told how much it will get.
 
 - With `LLM_PROVIDER=ollama` but without the package for it, the server started and every
   search failed, while `/health` said that all is well. Now `/health` answers 503 and the
