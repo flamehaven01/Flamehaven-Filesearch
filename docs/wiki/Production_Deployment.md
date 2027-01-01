@@ -138,7 +138,7 @@ run in threads, so the server keeps answering while a large file is read.
 
 Lines of the logger `flamehaven_filesearch.audit` say who opened or deleted which document
 or store, and who was refused. They go to STDOUT with the rest and are kept only if you
-collect it. The field `audit` has:
+collect it. The message is `AUDIT` and a JSON object with:
 
 | Field | Meaning |
 |-------|---------|

@@ -57,6 +57,7 @@ from slowapi.util import get_remote_address
 from . import batch_routes
 
 # Import routers
+from .admin_routes import _get_admin_user as get_admin_user
 from .admin_routes import admin_of, router as admin_router
 from .ws_routes import router as ws_router
 from . import ws_routes as _ws_routes
@@ -178,15 +179,22 @@ async def _metrics_access(request: Request) -> None:
         return
     if not _metrics_enabled():
         raise HTTPException(status_code=404, detail="Not found")
-    try:
-        admin_of(request, await extract_api_key(request))
-    except HTTPException as exc:
-        if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
-            raise
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin permission required",
-        ) from None
+    if "authorization" in request.headers:
+        try:
+            get_admin_user(request)
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+                raise
+        else:
+            return
+    else:
+        api_key = await optional_api_key(request)  # X-API-Key
+        if api_key and "admin" in (api_key.permissions or []):
+            return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Admin permission required",
+    )
 
 
 def _internal_error(request_id: str) -> HTTPException:

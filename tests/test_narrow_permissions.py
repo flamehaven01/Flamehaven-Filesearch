@@ -220,6 +220,8 @@ def test_metrics_need_an_admin_key_also_on_this_computer(server, monkeypatch, ad
         (_bearer("wrong"), 403),
         (_key("admin"), 200),
         (_bearer(ADMIN), 200),  # the one that the documentation gives to Prometheus
+        ({"X-API-Key": _key("admin")["Authorization"].split()[1]}, 200),
+        ({"X-API-Key": _key("search")["Authorization"].split()[1]}, 403),
     ):
         assert _local().get(address, headers=key).status_code == expected
 
@@ -261,7 +263,7 @@ def test_metrics_through_a_proxy_that_adds_no_header(
     class Proxy(BaseHTTPRequestHandler):
         def do_GET(self):
             link = HTTPConnection("127.0.0.1", port, timeout=10)
-            link.request("GET", self.path)
+            link.request("GET", METRICS[METRICS.index(self.path)])
             answer = link.getresponse()
             body = answer.read()
             self.send_response(answer.status)

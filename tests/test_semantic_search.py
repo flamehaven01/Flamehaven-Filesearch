@@ -443,7 +443,8 @@ class TestAPIIntegration:
         """Verify /metrics endpoint includes Chronos, IntentRefiner, Gravitas, Embedding stats"""  # noqa: E501
         monkeypatch.setenv("FLAMEHAVEN_METRICS_ENABLED", "1")
         monkeypatch.setenv("FLAMEHAVEN_ADMIN_KEY", api_key)
-        response = client.get("/metrics", headers={"X-API-Key": api_key})
+        headers = {"Authorization": f"Bearer {api_key}"}
+        response = client.get("/metrics", headers=headers)
         assert response.status_code == 200
         data = response.json()
 

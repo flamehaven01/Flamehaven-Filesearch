@@ -367,8 +367,7 @@ def audit(
     audit_logger.log(
         logging.WARNING if outcome == "refused" else logging.INFO,
         "AUDIT %s",
-        json.dumps(entry),
-        extra={"audit": entry},
+        json.dumps(entry).replace("\n", " "),
     )
 
 
