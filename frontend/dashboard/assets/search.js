@@ -30,7 +30,7 @@ const pathOf = (store, uri) => {
 };
 
 function source(store, { title, uri }, find) {
-  if (!uri.startsWith("local://")) return el("span", { className: "source" }, icon("file"), title);
+  if (!uri.startsWith("local://") || !me.may["documents:read"]) return el("span", { className: "source" }, icon("file"), title);
   const path = pathOf(store, uri);
   return el("a", { className: "source", href: link("document.html", { store, uri, ...(find && { find }) }) },
     icon("file"), title, ...(path && path !== title ? [el("small", { textContent: path })] : []));
@@ -40,7 +40,7 @@ function nothing(store) {
   return el("div", { className: "nothing" },
     el("h2", { textContent: "Nothing found" }),
     el("p", { textContent: "Try other words for the same thing, or fewer of them. The document may also be in another store." }),
-    el("a", { className: "fh-button fh-button--secondary", href: link("documents.html", { store }), textContent: "See what is in this store" }));
+    ...(me.may["documents:read"] ? [el("a", { className: "fh-button fh-button--secondary", href: link("documents.html", { store }), textContent: "See what is in this store" })] : []));
 }
 
 function doubt({ low_confidence: unsure, missing_words: missing }) {

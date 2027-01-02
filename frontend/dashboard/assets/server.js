@@ -21,7 +21,7 @@ function disk(system) {
 }
 
 function errors(metrics) {
-  if (!metrics) return ["Not shown on this computer", "From another computer this needs FLAMEHAVEN_METRICS_ENABLED=1."];
+  if (!metrics) return ["Not shown", "Start the server with FLAMEHAVEN_METRICS_ENABLED=1 to see them here."];
   const { errors_last_300s: now, errors_total: all } = metrics.prometheus;
   if (!all) return ["None", "Since the server was started."];
   return [now ? `${count(now, "error")} in the last 5 minutes` : "None in the last 5 minutes",

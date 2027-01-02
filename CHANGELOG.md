@@ -9,8 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [1.12.1] - 2027-01-01
+
+Takes back what 1.12.0 gave to existing keys without asking, and closes `/metrics` for
+visitors that only look local.
+
 ### Upgrade notes
 
+- **Keys with `search` cannot open or list whole documents any more, and keys with `stores`
+  cannot delete single ones.** That was so up to 1.11.0. Two new permissions allow it:
+  `documents:read` and `documents:delete`. No existing key has them, also not the one of
+  `FAS_API_KEY`; keys with `admin` may do everything, as before. Make new keys for those who
+  should read documents, also for yourself in the dashboard.
+- **If you ran 1.12.0**, check who holds keys with `search` and `stores`: until now they
+  could open and delete documents.
+- To keep the way of 1.12.0 until the keys are replaced, set
+  `FLAMEHAVEN_LEGACY_DOCUMENT_ACCESS=1`. It is off by default, the log warns of it, and a
+  later version removes it.
+- **`/metrics` and `/prometheus` need an admin key also on the computer of the server.** If
+  Prometheus runs there without one, give it the key, or set
+  `FLAMEHAVEN_METRICS_LOCAL_ACCESS=1` if no proxy runs on that computer.
+- **Python 3.8, 3.9 and 3.10 do not get this version**: pip installs 1.10.0 there, without
+  these fixes and without a word. Use Python 3.11 or newer.
 - **OAuth: set `OAUTH_AUDIENCE`** (and `FLAMEHAVEN_OIDC_AUDIENCE` with
   `FLAMEHAVEN_IAM_PROVIDER=oidc`) if your tokens have an `aud` claim, which most identity
   providers write. Without it such tokens are now refused with HTTP 401 or 403. The log
@@ -33,6 +55,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- `GET /api/documents`, `GET /api/documents/text` and `DELETE /api/documents` have
+  permissions of their own, see above. OAuth tokens: scopes `filesearch:documents:read` and
+  `filesearch:documents:delete`.
+- A reverse proxy on the computer of the server that adds no forwarding header, such as
+  nginx with only `proxy_pass`, let every visitor read `/metrics` and `/prometheus` without
+  a key, with the names of all stores.
+- The log says who opened or deleted which document or store, and who was refused
+  ([Production_Deployment.md](docs/wiki/Production_Deployment.md#audit-log)).
 - Links got past the check of the answer right after `_` or Hangul
   (`_https://..._`, `내용https://...`). E-mail addresses that are not in the documents are
   removed now too, and an unknown host without a protocol is cut off from what follows it
@@ -46,6 +76,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `/metrics` and `/prometheus` refused `FLAMEHAVEN_ADMIN_KEY`, with which the documentation
+  sets up Prometheus.
 - Two processes with the same `PERSIST_PATH` deleted each other's documents without a word.
 - A PDF or Office file without readable text was reported as `success`, with the advice to
   install parsers that were installed.

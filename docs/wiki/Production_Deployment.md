@@ -22,7 +22,7 @@ observable environment. Adjust to match your infrastructure.
 ## 2. Docker Deployment
 
 ```bash
-docker build -t flamehaven-filesearch:1.12.0 .
+docker build -t flamehaven-filesearch:1.12.1 .
 
 docker run -d --name flamehaven \
   -p 8000:8000 \
@@ -31,7 +31,7 @@ docker run -d --name flamehaven \
   -e DEFAULT_MODEL=gemini-2.5-flash \
   -e ENVIRONMENT=production \
   -v /srv/flamehaven/data:/app/data \
-  flamehaven-filesearch:1.12.0
+  flamehaven-filesearch:1.12.1
 ```
 
 **Tips**
@@ -121,7 +121,7 @@ run in threads, so the server keeps answering while a large file is read.
 
 ## 6. Observability
 
-1. **Metrics** – Scrape `/prometheus` (requires `FLAMEHAVEN_METRICS_ENABLED=1` and an admin key, unless Prometheus runs on the same computer). Example configuration for Prometheus:
+1. **Metrics** – Scrape `/prometheus` (requires `FLAMEHAVEN_METRICS_ENABLED=1` and an admin key). Example configuration for Prometheus:
    ```yaml
    - job_name: flamehaven
      scrape_interval: 15s
@@ -133,8 +133,24 @@ run in threads, so the server keeps answering while a large file is read.
    ```
 2. **Logging** – Send STDOUT to Loki/ELK. JSON logs contain
    `service`, `version`, `request_id`, `environment`.
+   The [audit log](#audit-log) is part of it.
 3. **Tracing** – Propagate `X-Request-ID` through reverse proxy to correlate    
    across services.
+
+### Audit log
+
+Lines of the logger `flamehaven_filesearch.audit` say who opened or deleted which document
+or store, and who was refused. They go to STDOUT with the rest and are kept only if you
+collect it. The message is `AUDIT` and a JSON object with:
+
+| Field | Meaning |
+|-------|---------|
+| `action` | `document.read`, `document.delete`, `store.delete`, and `document.list` if refused |
+| `outcome` | `done`, `failed` (such as no such document) or `refused` |
+| `key_id`, `key_name`, `user_id` | Whose key it was |
+| `store`, `uri` | Which document |
+| `granted_by` | The permission that allowed it. `search` or `stores` for a document: only because of `FLAMEHAVEN_LEGACY_DOCUMENT_ACCESS` |
+| `address`, `request_id` | Where the request came from, and its number in the rest of the log |
 
 ---
 
@@ -184,8 +200,8 @@ VISION_PROVIDER=auto
 ## 9. Security Hardening
 
 - What the server does itself, and what it does not: [SECURITY.md](../../SECURITY.md).
-- Give each person or program its own key, limited with `store:NAME`. The permission
-  `search` also lets it open every document of these stores.
+- Give each person or program its own key, limited with `store:NAME`. Give
+  `documents:read` only to those who may read every document of these stores.
 - Run container as non-root (`docker run --user 1000`, with a data folder of that user).
 - Enable `ufw`/`iptables` to allow ingress only on 80/443.
 - Add WAF rules for `/api/upload/*`.

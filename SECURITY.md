@@ -4,6 +4,8 @@
 
 Fixes go into the newest version only. Versions before 1.7.0 have known holes, see [CHANGELOG.md](CHANGELOG.md): upgrade.
 
+**Python 3.8, 3.9 and 3.10 get no fixes.** They need version 1.10.0 or older, and pip installs 1.10.0 there without a word, also with `pip install -U`. See what you have with `pip show flamehaven-filesearch`; for a fixed version use Python 3.11 or newer.
+
 ## Reporting a vulnerability
 
 Write to security@flamehaven.space, not into a public issue. Say what happens, how to repeat it, and which version you use.
@@ -27,7 +29,10 @@ A language model can follow instructions that stand in a document. Four gates st
 
 ### People with a key
 
-- Permissions `search`, `upload`, `stores`, `admin`; a key without the permission gets HTTP 403. `search` also opens whole documents, not only passages (since v1.12.0).
+- Permissions `search`, `upload`, `stores`, `documents:read`, `documents:delete`, `admin`; a key without the permission gets HTTP 403. `search` finds passages, and only `documents:read` lists documents and opens them whole. In v1.12.0 `search` did that too, and `stores` deleted single documents.
+- Passages are parts of documents: a short document is one passage, and whoever asks enough questions sees much of a long one. Limit a key with `store:NAME` if its holder should not know what a store says.
+- `upload` replaces a document of the same path, and `stores` deletes a store with all its documents.
+- The log says who opened or deleted which document, and who was refused ([audit log](docs/wiki/Production_Deployment.md#audit-log)).
 - `store:NAME` limits a key to that store, in all routes and over the WebSocket. Several are possible. A key without any `store:` may use all stores, and so may `admin`. OAuth tokens: scope `filesearch:store:NAME`.
 - An OAuth token that names an audience is accepted only if `OAUTH_AUDIENCE` is that name. Roles make an admin only if `OAUTH_REQUIRED_ROLES` lists them.
 - A limit per minute for each key, and daily and monthly quotas.
@@ -37,7 +42,7 @@ A language model can follow instructions that stand in a document. Four gates st
 
 - After 20 wrong keys in a minute an address gets HTTP 429 (`FAILED_KEYS_PER_MINUTE`). Keys that were right from there before go on working.
 - The size of a request is checked before it is read, and beyond 1 MB it needs a valid key.
-- `/metrics` and `/prometheus` need an admin key, except for programs and pages on the same computer. Requests that a proxy passes on and requests of other web sites do not count as local.
+- `/metrics` and `/prometheus` are off, and need an admin key when they are on. `FLAMEHAVEN_METRICS_LOCAL_ACCESS=1` makes an exception for programs on the same computer; a proxy there that adds no forwarding header would pass for one.
 - File names cannot leave the folder of the server; `X-Request-ID` is taken over only if it is a plain identifier.
 - Security headers: `X-Content-Type-Options`, `X-Frame-Options`, `Content-Security-Policy`, `Strict-Transport-Security`, `Referrer-Policy`, `Permissions-Policy`.
 

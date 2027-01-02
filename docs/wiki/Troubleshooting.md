@@ -123,7 +123,7 @@ Default limits: `10/minute` for uploads, `100/minute` for searches/metrics.
 | Structured logs | `ENVIRONMENT=production flamehaven-api` (default) |
 | Human-readable logs | `ENVIRONMENT=development flamehaven-api` |
 | Trace request IDs | `curl -H "X-Request-ID: debug-123" ...` |
-| Export Prometheus snapshot | `FLAMEHAVEN_METRICS_ENABLED=1 curl http://localhost:8000/prometheus > metrics.prom` |
+| Export Prometheus snapshot (server started with `FLAMEHAVEN_METRICS_ENABLED=1`) | `curl -H "Authorization: Bearer $FLAMEHAVEN_ADMIN_KEY" http://localhost:8000/prometheus > metrics.prom` |
 
 If logs are missing, ensure your container runtime pipes STDOUT/STDERR to the
 host (e.g., `docker logs`).
@@ -136,7 +136,8 @@ host (e.g., `docker logs`).
 |-------|------------|
 | `ModuleNotFoundError` in container | Rebuild after `pyproject.toml` edits: `docker build --no-cache ...` |
 | Volume permissions | Run `docker run -u $(id -u):$(id -g)` or adjust the owner of the data folder |
-| The dashboard says "Not shown on this computer" for errors | The browser is not on the computer of the server; with Docker it never counts as local. Set `FLAMEHAVEN_METRICS_ENABLED=1` |
+| The dashboard says "Not shown" for errors | Set `FLAMEHAVEN_METRICS_ENABLED=1` |
+| Since v1.12.1 a key gets 403 for documents, or the dashboard does not list them | No older key may open or delete documents. Make a key with `documents:read` and, if needed, `documents:delete` |
 | Health endpoint unreachable | Ensure reverse proxy forwards `/health` without authentication |
 
 ---
@@ -150,7 +151,7 @@ host (e.g., `docker logs`).
 When filing issues, attach:
 
 ```
-Environment: macOS 14.6, Python 3.11.9, flamehaven-filesearch 1.12.0
+Environment: macOS 14.6, Python 3.11.9, flamehaven-filesearch 1.12.1
 Command: curl ...
 Expected: ...
 Actual: ...

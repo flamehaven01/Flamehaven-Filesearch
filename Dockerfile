@@ -4,7 +4,7 @@ FROM python:3.13-slim
 
 # Metadata
 LABEL maintainer="Flamehaven Team"
-LABEL version="1.12.0"
+LABEL version="1.12.1"
 LABEL description="Self-hosted document search with an HTTP API"
 
 # Set working directory
