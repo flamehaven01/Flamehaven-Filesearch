@@ -153,7 +153,9 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `ENVIRONMENT` | Logging mode (`production` / `development`) | `export ENVIRONMENT=development` |
 | `UPLOAD_RATE_LIMIT` | e.g. `30/minute` | `export UPLOAD_RATE_LIMIT="30/minute"` |
 | `SEARCH_RATE_LIMIT` | e.g. `200/minute` |  |
-| `FLAMEHAVEN_METRICS_ENABLED` | Enable `/metrics` + `/prometheus` (default: off) | `export FLAMEHAVEN_METRICS_ENABLED=1` |
+| `FLAMEHAVEN_METRICS_ENABLED` | Enable `/metrics` + `/prometheus` for admin keys (default: off) | `export FLAMEHAVEN_METRICS_ENABLED=1` |
+| `FLAMEHAVEN_METRICS_LOCAL_ACCESS` | Both without a key for programs on the computer of the server (default: off). Not together with a proxy on that computer | `export FLAMEHAVEN_METRICS_LOCAL_ACCESS=1` |
+| `FLAMEHAVEN_LEGACY_DOCUMENT_ACCESS` | As in v1.12.0, `search` opens whole documents and `stores` deletes single ones (default: off). Only for the time until your keys have `documents:read` and `documents:delete`; a later version removes it | `export FLAMEHAVEN_LEGACY_DOCUMENT_ACCESS=1` |
 | `HOST`, `PORT`, `WORKERS`, `RELOAD` | CLI runtime options |  |
 | `VECTOR_BACKEND` | Vector store backend (`memory` or `postgres`) | `export VECTOR_BACKEND=postgres` |
 | `VECTOR_INDEX_BACKEND` | Vector backend (`brute` or `hnsw`) | `export VECTOR_INDEX_BACKEND=hnsw` |
@@ -215,8 +217,8 @@ Rate limits follow SlowAPI syntax (`N/period`). Supported units: `second`,
 `minute`, `hour`, `day`.
 
 > `/metrics` and `/prometheus` are disabled by default. Enable with
-> `FLAMEHAVEN_METRICS_ENABLED=1`. When enabled, access requires admin
-> permission, except for programs and pages on the same computer.
+> `FLAMEHAVEN_METRICS_ENABLED=1`. When enabled, access requires an admin
+> key, also on the same computer unless `FLAMEHAVEN_METRICS_LOCAL_ACCESS=1`.
 
 ---
 

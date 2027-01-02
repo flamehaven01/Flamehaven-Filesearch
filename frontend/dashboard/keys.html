@@ -14,10 +14,10 @@
 <body>
 <div class="shell">
   <div class="rail">
-    <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.12.0</small></a>
+    <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.12.1</small></a>
     <nav aria-label="Pages">
       <a href="./" data-needs="search" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
-      <a href="documents.html" data-needs="search upload stores" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Documents</a>
+      <a href="documents.html" data-needs="documents:read upload stores" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Documents</a>
       <a href="keys.html" aria-current="page" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
       <a href="server.html" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
     </nav>
@@ -49,9 +49,11 @@
             <label class="fh-field">Who or what is it for?<input class="fh-input" id="name" autocomplete="off" maxlength="100" required></label>
             <fieldset class="checks">
               <legend>What may it do?</legend>
-              <label class="check"><input type="checkbox" name="may" value="search" checked>Search and read documents</label>
+              <label class="check"><input type="checkbox" name="may" value="search" checked>Search, and read the passages that fit</label>
+              <label class="check"><input type="checkbox" name="may" value="documents:read">See and open whole documents</label>
               <label class="check"><input type="checkbox" name="may" value="upload" checked>Add documents</label>
-              <label class="check"><input type="checkbox" name="may" value="stores">Make stores, delete stores and documents</label>
+              <label class="check"><input type="checkbox" name="may" value="documents:delete">Delete single documents</label>
+              <label class="check"><input type="checkbox" name="may" value="stores">Make stores, and delete stores with all documents in them</label>
               <label class="check"><input type="checkbox" name="may" value="admin">Everything, also manage keys and the server</label>
             </fieldset>
             <div class="row">

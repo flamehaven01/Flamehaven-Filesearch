@@ -236,11 +236,16 @@ def test_search_answer_has_the_passages(server):
 @pytest.mark.parametrize(
     "permissions, read, delete",
     [
-        (["search"], 200, 403),
-        (["upload"], 403, 403),
-        (["stores"], 403, 200),
-        (["search", "stores", "store:other"], 403, 403),
-        (["search", "stores", "store:s"], 200, 200),
+        # the keys from before these permissions were made, and the default ones
+        (["search"], 403, 403),
+        (["stores"], 403, 403),
+        (["upload", "search", "stores"], 403, 403),
+        (["documents:read"], 200, 403),
+        (["documents:delete"], 403, 200),
+        (["documents:read", "documents:delete", "store:other"], 403, 403),
+        (["documents:read", "documents:delete", "store:s"], 200, 200),
+        # no patterns, no other spelling
+        (["*", "documents", "documents:*", "Documents:Read"], 403, 403),
         (["admin"], 200, 200),
     ],
 )
@@ -273,6 +278,8 @@ def test_a_key_can_ask_what_it_may_do(server):
         "search": True,
         "upload": False,
         "stores": False,
+        "documents:read": False,
+        "documents:delete": False,
         "admin": False,
     }
     assert me["only_stores"] == ["s"]
@@ -288,6 +295,8 @@ def test_the_admin_key_of_the_server_only_manages(server):
         "search": False,
         "upload": False,
         "stores": False,
+        "documents:read": False,
+        "documents:delete": False,
         "admin": True,
     }
 
