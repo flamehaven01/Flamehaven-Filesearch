@@ -28,7 +28,7 @@ docker run -d --name flamehaven \
   -p 8000:8000 \
   -e GEMINI_API_KEY=$GEMINI_API_KEY \
   -e FLAMEHAVEN_ADMIN_KEY=$FLAMEHAVEN_ADMIN_KEY \
-  -e DEFAULT_MODEL=gemini-2.5-flash \
+  -e DEFAULT_MODEL=gemini-3.5-flash-lite \
   -e ENVIRONMENT=production \
   -v /srv/flamehaven/data:/app/data \
   flamehaven-filesearch:1.12.1

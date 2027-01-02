@@ -25,16 +25,23 @@ class FakeServer:
     def __init__(self):
         self.down = False
         self.prompts = []
+        self.requests = 0
 
     def get(self, url, **kwargs):
-        return self._reply({"models": [{"name": "nomic-embed-text:latest"}]})
+        names = ("embeddinggemma:latest", "nomic-embed-text:latest")
+        return self._reply({"models": [{"name": name} for name in names]})
 
     def post(self, url, json, **kwargs):
         if self.down:
             raise ConnectionError("server is down")
-        self.prompts.append(json["prompt"])
-        digest = hashlib.sha256(json["prompt"].encode("utf-8")).digest()
-        return self._reply({"embedding": [float(b) - 127.5 for b in digest] * 24})
+        self.requests += 1
+        self.prompts += json["input"]
+        return self._reply({"embeddings": [self.vector(t) for t in json["input"]]})
+
+    @staticmethod
+    def vector(text):
+        digest = hashlib.sha256(text.encode("utf-8")).digest()
+        return [float(b) - 127.5 for b in digest] * 24
 
     @staticmethod
     def _reply(body):

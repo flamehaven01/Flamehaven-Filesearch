@@ -4,6 +4,7 @@ All numbers on this page come from [`benchmarks/history.jsonl`](../../benchmarks
 
 ```bash
 python benchmarks/run.py accuracy
+python benchmarks/run.py paths
 python benchmarks/run.py speed
 python benchmarks/run.py attacks
 python benchmarks/run.py dogfood
@@ -58,7 +59,7 @@ The questions about Wikipedia and 38 of those about papers were not used for the
 
 What does not work well:
 
-- **Other words for the same thing.** About half of such questions are answered. The built-in vectors compare spelling, not meaning. What helps: [your own synonyms](Hybrid_Search.md#your-own-synonyms), or an AI that [asks again in other words](Search_for_AI_Agents.md). Ollama embeddings are built in, but were not measured.
+- **Other words for the same thing.** About half of such questions are answered. The built-in vectors compare spelling, not meaning. What helps: [your own synonyms](Hybrid_Search.md#your-own-synonyms), or an AI that [asks again in other words](Search_for_AI_Agents.md). Or [the vectors of a model](#vectors-that-know-meaning).
 - **Questions that no document answers** still get documents, see below.
 
 ### Is the answer in the store at all?
@@ -193,6 +194,49 @@ The first row shows that it works, not how much it helps: how often people ask a
 | Without an answer in the documents | 16 | 16 said so | |
 
 Limits: with 48 questions the true share of errors can still be up to about 6%. The five answers that needed other wordings were all in famous English texts, which the model knows by heart, so this does not show how well it works with documents that it has never seen. Smaller models were not tested, and the questions were written by the same model that answered.
+
+## The same questions on every way to search
+
+`paths`, new after v1.12.0. Does what is handed over hold the sentence with the answer? Five long documents, one of them the Korean constitution, and 202 questions: 19 in the words of the document, 33 in everyday words, and 150 that are six words out of a random sentence. Built-in vectors, no language model: for the rows "model" a program in its place keeps what it was given to read.
+
+| Way | Everyday words, v1.12.0 | Now | Same words, v1.12.0 | Now |
+|---|---|---|---|---|
+| No model, `keyword` / `semantic` / `hybrid` | 42% / 27% / 45% | the same | 95% / 100% / 100% | the same |
+| A model, `keyword` / `semantic` / `hybrid` | 36% / 21% / 39% | 82% / 82% / 82% | 89% / 100% / 95% | 100% / 100% / 100% |
+| A model, streamed | 39% | 82% | 95% | 100% |
+| Passages for an agent, first 5 / first 20 | 52% / 79% | the same | 100% / 100% | the same |
+
+Until v1.12.0 a model got five passages, chosen in another way than those for an agent, and so saw the answer less often than a program that asked for passages. Now both get the same ranking. The price: the model reads 15,600 instead of 2,800 characters on average, which takes longer and costs more with a paid one. `LLM_CONTEXT_TOKENS` limits it.
+
+Read it with care: the 33 questions were written by the AI assistant that also made the change, before the first measurement, and five documents are few. With 30 documents the same questions gave 33% before and 61% after with `hybrid`. Whether a model then answers better was not measured.
+
+### Vectors that know meaning
+
+The same questions with Ollama 0.40.26 and `embeddinggemma`, a model for more than 100 languages:
+
+| Way | Everyday words, v1.12.0 | Now |
+|---|---|---|
+| No model, `hybrid` | 45% | 64% |
+| A model, `hybrid` or streamed | 42% | 100% |
+| Passages for an agent, first 5 / first 20 | 52% / 79% | 88% / 97% |
+
+And the 178 short documents, `hybrid` search, right document first:
+
+| Questions | Built-in vectors | `embeddinggemma`, v1.12.0 | `embeddinggemma`, now | `nomic-embed-text`, now |
+|---|---|---|---|---|
+| 27 in other words, English | 48% | 48% | 93% | 70% |
+| 77 in Korean | 92% | 92% | 94% | 92% |
+| 41 in Korean with wrong spaces | 95% | 95% | 90% | 95% |
+| The group of 43 | 86% | 86% | 98% | 93% |
+| The group of 56 | 80% | 82% | 91% | 88% |
+| The group of 77 | 75% | 77% | 94% | 88% |
+| The group of 140 | 94% | 95% | 98% | 97% |
+
+v1.12.0 gave the vectors of a model the small weight that fits the built-in ones, threw their hits away when they had few words of the question, and did not use them for passages at all. The new weights were chosen with these questions and another model (`all-MiniLM-L6-v2`), not with this one; from 0.3 to 0.6 the result hardly changed.
+
+Two things to know. Questions that are a list of exact words can now lose the first place to a document about the same thing: that is the 90% with wrong spaces, two questions of 41. And a model that knows English only makes Korean worse: with the new weight, `nomic-embed-text` had the right document first in 71% instead of 92% of the 24 Korean questions in the group of 77. So `nomic-embed-text`, `mxbai-embed-large` and `all-minilm` no longer get that weight for questions in other scripts than Latin, and `embeddinggemma` is the default.
+
+Repeat it with `EMBEDDING_PROVIDER=ollama python benchmarks/run.py paths` or `accuracy` on a computer with Ollama. Not measured: whether the answers of a language model get better.
 
 ## Speed
 

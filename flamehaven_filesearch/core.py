@@ -31,6 +31,7 @@ from .vector_store import create_vector_store
 from ._documents import DocumentMixin
 from ._ingest import IngestMixin
 from ._passages import PassageMixin
+from ._retrieval import RetrievalMixin
 from ._search_local import LocalSearchMixin
 from ._search_cloud import CloudSearchMixin
 
@@ -53,7 +54,8 @@ class _SavedVectors:
         vector = self._saved.get(key)
         if vector is None:
             vector = self._generator.generate(text)
-        self._used[key] = vector
+        if len(vector) == self._file.dim:
+            self._used[key] = vector
         return vector
 
     def tidy(self) -> None:
@@ -63,7 +65,12 @@ class _SavedVectors:
 
 
 class FlamehavenFileSearch(
-    IngestMixin, LocalSearchMixin, CloudSearchMixin, PassageMixin, DocumentMixin
+    IngestMixin,
+    RetrievalMixin,
+    LocalSearchMixin,
+    CloudSearchMixin,
+    PassageMixin,
+    DocumentMixin,
 ):
     """
     FLAMEHAVEN FileSearch - Open source semantic document search
@@ -81,7 +88,14 @@ class FlamehavenFileSearch(
         config: Optional[Config] = None,
         allow_offline: bool = False,
         vision_modal: Optional[VisionModal] = None,
+        keep_documents_here: bool = False,
     ):
+        """
+        With a Gemini key the documents go to Google's own file search, unless
+        `allow_offline`. `keep_documents_here` stores and searches them here as with
+        any other model: Gemini gets the passages that were found and writes the
+        answer. The API server works like that.
+        """
         self.config = config or Config(api_key=api_key)
 
         # The API searches and uploads in worker threads. _index_lock guards the
@@ -90,21 +104,28 @@ class FlamehavenFileSearch(
         self._index_lock = threading.RLock()
         self._save_lock = threading.RLock()
 
-        # Provider-RAG mode: non-Gemini LLM + local semantic retrieval
+        # Provider-RAG mode: local retrieval, and a language model that reads it
         self._use_provider_rag: bool = self.config.llm_provider.lower() != "gemini"
         self._llm_provider: Optional[AbstractLLMProvider] = None
         if self._use_provider_rag:
             self._llm_provider = create_llm_provider(self.config)
+        elif keep_documents_here and self.config.api_key:
+            try:
+                self._llm_provider = create_llm_provider(self.config)
+                self._use_provider_rag = True
+            except ImportError as exc:
+                logger.warning("Answers will be passages, not written: %s", exc)
 
         self._use_native_client = (
             bool(google_genai)
             and not allow_offline
+            and not keep_documents_here
             and not self._use_provider_rag
             and bool(self.config.api_key)
         )
 
         # Validate config — API key only required for Gemini cloud mode
-        self.config.validate(require_api_key=not allow_offline)
+        self.config.validate(require_api_key=not (allow_offline or keep_documents_here))
 
         self._local_store_docs: Dict[str, List[Dict[str, str]]] = {}
         self._metadata_store = None
@@ -117,10 +138,7 @@ class FlamehavenFileSearch(
             mode_label = "google-genai"
         else:
             mode_label = "local-fallback"
-            logger.warning(
-                "google-genai SDK not found; running FLAMEHAVEN FileSearch in "
-                "local fallback mode."
-            )
+            logger.warning("No language model: answers are the best passages")
 
         self.stores: Dict[str, str] = {}  # Track remote IDs or local handles
 
@@ -151,7 +169,7 @@ class FlamehavenFileSearch(
 
         # Use config-driven provider if specified; fall back to env-driven singleton
         _emb_provider = getattr(self.config, "embedding_provider", "dsp")
-        _emb_model = getattr(self.config, "ollama_embedding_model", "nomic-embed-text")
+        _emb_model = getattr(self.config, "ollama_embedding_model", "embeddinggemma")
         if _emb_provider != "dsp":
             self.embedding_generator = create_embedding_provider(
                 provider=_emb_provider,
@@ -214,10 +232,14 @@ class FlamehavenFileSearch(
         if not self._use_native_client and "default" not in self.stores:
             self.create_store("default")
 
-        # Only for the built-in vectors: another provider may answer with a
-        # substitute, which must not be kept
+        # The vectors of a model only if it answers now: its name then stands for
+        # vectors of this length, and a substitute has another one and is not kept
         self._vector_file: Optional[VectorFile] = None
-        if self._persistence and type(self.embedding_generator) is EmbeddingGenerator:
+        if self._persistence and (
+            type(self.embedding_generator) is EmbeddingGenerator
+            or getattr(self.embedding_generator, "KNOWS_MEANING", False) is True
+            and self.embedding_generator.vector_dim != EmbeddingGenerator.VECTOR_DIM
+        ):
             self._vector_file = self._persistence.vector_file(
                 self.embedding_generator.MODEL_ID, self.embedding_generator.vector_dim
             )

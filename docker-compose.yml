@@ -19,7 +19,7 @@ services:
       - PERSIST_PATH=/app/data/index
       - MAX_FILE_SIZE_MB=${MAX_FILE_SIZE_MB:-50}
       - UPLOAD_TIMEOUT_SEC=${UPLOAD_TIMEOUT_SEC:-60}
-      - DEFAULT_MODEL=${DEFAULT_MODEL:-gemini-2.5-flash}
+      - DEFAULT_MODEL=${DEFAULT_MODEL:-gemini-3.5-flash-lite}
       - MAX_OUTPUT_TOKENS=${MAX_OUTPUT_TOKENS:-1024}
       - TEMPERATURE=${TEMPERATURE:-0.5}
       - MAX_SOURCES=${MAX_SOURCES:-5}

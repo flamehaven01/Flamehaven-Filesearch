@@ -257,11 +257,19 @@ def cleanup_metrics():
 
 
 @pytest.fixture(autouse=True)
-def ensure_searcher_initialized():
-    """Ensure searcher and cache are initialized for each test."""
+def ensure_searcher_initialized(monkeypatch):
+    """
+    Ensure searcher and cache are initialized for each test.
+
+    Without a key of Google, from this computer or from another test: the server would
+    send the questions of the tests there.
+    """
     from flamehaven_filesearch import api as api_module
 
-    api_module.initialize_services(force=True)
+    with monkeypatch.context() as patch_:
+        for name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            patch_.delenv(name, raising=False)
+        api_module.initialize_services(force=True)
     yield
 
 

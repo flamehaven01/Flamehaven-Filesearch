@@ -165,7 +165,6 @@ class TestCoreIntegration(unittest.TestCase):
     """Test FlamehavenFileSearch integration"""
 
     def setUp(self):
-        os.environ["GOOGLE_API_KEY"] = "test-bypass"
         self.searcher = FlamehavenFileSearch(allow_offline=True)
 
     def test_all_engines_initialized(self):

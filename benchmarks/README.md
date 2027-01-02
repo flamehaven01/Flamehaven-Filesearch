@@ -4,6 +4,7 @@ One program measures, one file remembers.
 
 ```bash
 python benchmarks/run.py accuracy     # does the right document come first?
+python benchmarks/run.py paths        # is the answer in what each way to search gives?
 python benchmarks/run.py speed        # upload and search times, 1,000 documents
 python benchmarks/run.py dogfood      # a real server, used over HTTP with docs/
 python benchmarks/run.py attacks      # 28 attacks against a real server
@@ -15,9 +16,9 @@ It needs `pip install -e ".[api]"`, for `tests` also `.[dev]`. No language model
 
 | Option | For | Meaning |
 |---|---|---|
-| `--ref v1.6.5` | accuracy, speed, dogfood, attacks | Measure that version with the same questions or attacks |
+| `--ref v1.10.0` | accuracy, paths, speed, dogfood, attacks | Measure that version with the same questions or attacks |
 | `--note "text"` | all | Keep a remark with the result |
-| `--misses` | accuracy, dogfood | Print the questions that were answered wrongly |
+| `--misses` | accuracy, paths, dogfood | Print the questions that were answered wrongly |
 | `--only NAME ...` | attacks | Run only these |
 | `--sets first second` | accuracy | Leave out the other sets, see below |
 | `--documents 5000` | speed | Size of the store |
@@ -56,5 +57,7 @@ A set stops being a fair test as soon as somebody changes the search because of 
 Before the next change that is tuned on `fourth`, write another set.
 
 `no_answer` questions are about something else than all documents. `near_miss` questions (only in `fourth`) are about the topic of a document that does not have the answer. `low_confidence` in the result is the share of answers with that mark, for `hybrid`; a useful mark is on few right and on most wrong answers.
+
+`paths` has its own long documents and questions in `long/`: the constitution of the Republic of Korea, which as a law has no copyright, and four pages of this documentation as they were in v1.12.0. They stay as they are, so that the results can be compared. Its questions were used to build the one ranking of passages.
 
 `dogfood` needs no prepared questions: it takes six words out of random sentences of the documents and looks whether the file comes back.

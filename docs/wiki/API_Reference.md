@@ -145,6 +145,10 @@ the question (since v1.11.0); the others come from the next sources.
 opens the document with `GET /api/documents/text`. Not present when a language model
 wrote the answer.
 
+`evidence` — only when a language model wrote the answer, except with Gemini's own file
+search: `title` and `uri` of every passage that it was given, up to 20, the best first.
+The answer can be from any of them; `sources` has the first `max_sources`.
+
 `answer` has no images, and no links to addresses that stand neither in the documents nor
 in the question; an unknown bare address is replaced by `[link removed]`. Access keys of
 known formats are replaced by `[AWS key removed]` and the like
@@ -469,8 +473,8 @@ engine could not start.
 
 `llm_provider` and `llm_model` let the frontend and monitoring
 systems detect the active backend without reading env vars. `llm_model` is
-`"<provider>/<model>"` for non-Gemini providers, or the Gemini model name for
-the Gemini path.
+`"<provider>/<model>"`, or `null` when there is no language model and answers are
+passages.
 
 ### `GET /metrics` (alias: `GET /api/metrics`)
 
@@ -507,7 +511,7 @@ Stream search results token-by-token. Available when the server is running.
   "token": "sk_live_...",
   "query": "What is the refund policy?",
   "store": "default",
-  "model": "gemini-2.5-flash",
+  "model": "gemini-3.5-flash-lite",
   "max_tokens": 1000,
   "temperature": 0.7
 }

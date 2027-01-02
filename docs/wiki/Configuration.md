@@ -12,7 +12,7 @@ runtime via `/health` (`llm_provider`, `llm_model`) and `/api/metrics` (`config`
 
 | `LLM_PROVIDER` | Required env vars | Notes |
 |---|---|---|
-| `gemini` *(default)* | `GEMINI_API_KEY` | Google Gemini file-search API. Without the key there is no language model: answers are the best passages |
+| `gemini` *(default)* | `GEMINI_API_KEY` | Documents stay on the server; Gemini gets the question and the passages that were found, and writes the answer. Without the key there is no language model: answers are the best passages |
 | `ollama` | `LOCAL_MODEL`, `OLLAMA_BASE_URL` | Local inference via Ollama — zero API cost. Supports Gemma, Qwen, Llama, Mistral, Phi … |
 | `openai` | `OPENAI_API_KEY` | OpenAI GPT models |
 | `anthropic` | `ANTHROPIC_API_KEY` | Anthropic Claude models |
@@ -57,6 +57,7 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `openai_api_key` | `Optional[str]` | `None` | OpenAI / OpenAI-compatible API key (`OPENAI_API_KEY`). |
 | `anthropic_api_key` | `Optional[str]` | `None` | Anthropic API key (`ANTHROPIC_API_KEY`). |
 | `ollama_base_url` | `str` | `http://localhost:11434` | Ollama REST base URL (`OLLAMA_BASE_URL`). |
+| `llm_context_tokens` | `Optional[int]` | `None` | What the language model reads and writes at most for one answer (`LLM_CONTEXT_TOKENS`). `None`: 8192 for Ollama, which is asked for that many, 4096 for other servers of your own, 128000 for Gemini, OpenAI and Anthropic. |
 | `local_model` | `str` | `gemma4:26b` | Model name passed to Ollama (`LOCAL_MODEL`). |
 | `openai_base_url` | `Optional[str]` | `None` | Override for OpenAI-compatible endpoints (`OPENAI_BASE_URL`). |
 | `max_file_size_mb` | `int` | `50` | Hard limit per file upload. Applies to REST + SDK. |
@@ -64,7 +65,7 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `max_unpacked_size_mb` | `int` | `200` | What an Office file (a ZIP archive) may unpack to. |
 | `failed_keys_per_minute` | `int` | `20` | Wrong API keys from one address before it gets HTTP 429. |
 | `upload_timeout_sec` | `int` | `60` | Maximum time to wait for Gemini ingest operations. |
-| `default_model` | `str` | `gemini-2.5-flash` | Model passed to `google-genai`. |
+| `default_model` | `str` | `gemini-3.5-flash-lite` | Model passed to `google-genai`. |
 | `max_output_tokens` | `int` | `1024` | Upper bound for generated answers. |
 | `temperature` | `float` | `0.5` | Creativity knob. 0.0 = deterministic. |
 | `max_sources` | `int` | `5` | Number of citations returned. |
@@ -120,6 +121,7 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `LLM_PROVIDER` | Select LLM backend (see §1) | `export LLM_PROVIDER=ollama` |
 | `LOCAL_MODEL` | Ollama model name | `export LOCAL_MODEL=gemma4:26b` |
 | `OLLAMA_BASE_URL` | Ollama REST endpoint | `export OLLAMA_BASE_URL=http://localhost:11434` |
+| `LLM_CONTEXT_TOKENS` | How many tokens the model can read and write for one answer. It gets up to 20 passages, fewer if they do not fit. Default: 8192 for Ollama (sent as `num_ctx`; more needs more memory), 4096 for `openai_compatible` and its kind, 128000 for Gemini, OpenAI and Anthropic | `export LLM_CONTEXT_TOKENS=16384` |
 | `OPENAI_API_KEY` | OpenAI / compatible key | `export OPENAI_API_KEY="sk-..."` |
 | `OPENAI_BASE_URL` | OpenAI-compatible base URL | `export OPENAI_BASE_URL=http://localhost:1234/v1` |
 | `ANTHROPIC_API_KEY` | Anthropic Claude key | `export ANTHROPIC_API_KEY="sk-ant-..."` |
@@ -133,8 +135,8 @@ export OPENAI_BASE_URL=http://localhost:1234/v1
 | `MAX_OUTPUT_TOKENS` | Larger answers | `export MAX_OUTPUT_TOKENS=2048` |
 | `TEMPERATURE` | Model sampling | `export TEMPERATURE=0.2` |
 | `MAX_SOURCES` | Number of citations | `export MAX_SOURCES=3` |
-| `EMBEDDING_PROVIDER` | `dsp` (default): the built-in vectors, which compare spelling. `ollama`: a model on your own Ollama server at `OLLAMA_BASE_URL`; how well the search works with it was not measured | `export EMBEDDING_PROVIDER=ollama` |
-| `OLLAMA_EMBEDDING_MODEL` | That model (default `nomic-embed-text`); fetch it first with `ollama pull` | `export OLLAMA_EMBEDDING_MODEL=mxbai-embed-large` |
+| `EMBEDDING_PROVIDER` | `dsp` (default): the built-in vectors, which compare spelling. `ollama`: a model on your own Ollama server at `OLLAMA_BASE_URL`, which knows other words for the same thing ([measured](Benchmarks.md#vectors-that-know-meaning)) | `export EMBEDDING_PROVIDER=ollama` |
+| `OLLAMA_EMBEDDING_MODEL` | That model (default `embeddinggemma`, which knows Korean); fetch it first with `ollama pull`. `nomic-embed-text`, `mxbai-embed-large` and `all-minilm` know English only: for questions in other scripts their vectors hardly count | `export OLLAMA_EMBEDDING_MODEL=mxbai-embed-large` |
 | `QUERY_EXPANSION_PATH` | JSON file with your synonyms, see [Your own synonyms](Hybrid_Search.md#your-own-synonyms) | `export QUERY_EXPANSION_PATH=/srv/flamehaven/synonyms.json` |
 | `QUERY_EXPANSION_MAX_EXTRA` | How many synonyms one question gets at most (default 6) | `export QUERY_EXPANSION_MAX_EXTRA=10` |
 | `PERSIST_PATH` | Folder that keeps the documents. Unset: they are lost when the server stops. For one process at a time | `export PERSIST_PATH=/srv/flamehaven/data/index` |

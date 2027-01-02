@@ -14,7 +14,7 @@ it knows other words for the same thing, and it can read. So the work is divided
 | | remembers the words of the question at that passage |
 
 No language model has to be configured in the server, and none is called. Not available
-with Gemini's own file search, which keeps the documents at Google.
+with Gemini's own file search, which keeps the documents at Google and exists only from Python.
 
 ---
 

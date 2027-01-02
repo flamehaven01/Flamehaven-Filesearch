@@ -45,13 +45,15 @@ class Config:
     ollama_base_url: str = "http://localhost:11434"
     local_model: str = "gemma4:26b"
     openai_base_url: Optional[str] = None  # e.g. https://api.moonshot.cn/v1
+    # Tokens that the model reads and writes at most; None: see context_tokens()
+    llm_context_tokens: Optional[int] = None
 
     max_file_size_mb: int = 50
     max_unpacked_size_mb: int = 200  # Office files are archives
     max_request_size_mb: int = 500  # all files of one upload together
     failed_keys_per_minute: int = 20  # per address
     upload_timeout_sec: int = 60
-    default_model: str = "gemini-2.5-flash"
+    default_model: str = "gemini-3.5-flash-lite"
     max_output_tokens: int = 1024
     temperature: float = 0.5
     max_sources: int = 5
@@ -117,12 +119,27 @@ class Config:
     # Embedding provider (P3 patch)
     # "dsp" (default, zero-dep) | "ollama" (neural quality)
     embedding_provider: str = "dsp"
-    ollama_embedding_model: str = "nomic-embed-text"
+    ollama_embedding_model: str = "embeddinggemma"
 
     # Query expansion (non-neural DSP recall lever) — opt-in, off by default.
     # Path to a JSON {term: [synonyms]} map. Empty => feature is a no-op.
     query_expansion_path: Optional[str] = None
     query_expansion_max_extra: int = 6
+
+    def context_tokens(self) -> int:
+        """
+        How much the language model can read and write for one answer.
+
+        Ollama cuts off what is too long and does not say so, and by itself it reads
+        4096 tokens on most computers. So it is asked for this many. What another local
+        server allows is not known, so little is assumed.
+        """
+        if self.llm_context_tokens:
+            return self.llm_context_tokens
+        provider = self.llm_provider.lower()
+        if provider == "ollama":
+            return 8192
+        return 128_000 if provider in {"gemini", "openai", "anthropic"} else 4096
 
     _VALID_PROVIDERS = frozenset(
         {
@@ -211,6 +228,7 @@ class Config:
             "llm_provider": self.llm_provider,
             "local_model": self.local_model,
             "ollama_base_url": self.ollama_base_url,
+            "llm_context_tokens": self.context_tokens(),
             "max_file_size_mb": self.max_file_size_mb,
             "upload_timeout_sec": self.upload_timeout_sec,
             "default_model": self.default_model,
@@ -303,12 +321,13 @@ class Config:
             ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
             local_model=os.getenv("LOCAL_MODEL", "gemma4:26b"),
             openai_base_url=os.getenv("OPENAI_BASE_URL") or None,
+            llm_context_tokens=int(os.getenv("LLM_CONTEXT_TOKENS") or 0) or None,
             max_file_size_mb=int(os.getenv("MAX_FILE_SIZE_MB", "50")),
             max_unpacked_size_mb=int(os.getenv("MAX_UNPACKED_SIZE_MB", "200")),
             max_request_size_mb=int(os.getenv("MAX_REQUEST_SIZE_MB", "500")),
             failed_keys_per_minute=int(os.getenv("FAILED_KEYS_PER_MINUTE", "20")),
             upload_timeout_sec=int(os.getenv("UPLOAD_TIMEOUT_SEC", "60")),
-            default_model=os.getenv("DEFAULT_MODEL", "gemini-2.5-flash"),
+            default_model=os.getenv("DEFAULT_MODEL", "gemini-3.5-flash-lite"),
             max_output_tokens=int(os.getenv("MAX_OUTPUT_TOKENS", "1024")),
             temperature=float(os.getenv("TEMPERATURE", "0.5")),
             max_sources=int(os.getenv("MAX_SOURCES", "5")),
@@ -374,7 +393,7 @@ class Config:
             # P3: embedding provider
             embedding_provider=os.getenv("EMBEDDING_PROVIDER", "dsp").strip().lower(),
             ollama_embedding_model=os.getenv(
-                "OLLAMA_EMBEDDING_MODEL", "nomic-embed-text"
+                "OLLAMA_EMBEDDING_MODEL", "embeddinggemma"
             ),
             # #2 mitigation: optional query expansion
             query_expansion_path=os.getenv("QUERY_EXPANSION_PATH") or None,

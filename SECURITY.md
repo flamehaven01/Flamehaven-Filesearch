@@ -55,7 +55,7 @@ A language model can follow instructions that stand in a document. Four gates st
 - **Instructions that everybody can see.** The marks in the prompt make it harder to persuade a model, not impossible. Studies in which the attacker adapts to the defense break most defenses of this kind ([The Attacker Moves Second](https://arxiv.org/abs/2510.09023)). So this server gives the model no tools, and checks the answer. A document can still lead to a wrong answer. No real model was used in the tests.
 - **Hidden text in other ways**: colors and classes from a style sheet, hidden sheets in Excel, text beside a slide, and PDF files when only `pypdf` is installed.
 - **Access keys in other formats**, passwords and personal data in documents: they are shown and sent to the model provider like all other text. With `LLM_PROVIDER=ollama` nothing leaves your computer.
-- **Gemini's own file search** (`LLM_PROVIDER=gemini`): Google reads the files. Only the limit for unpacked files and the check of the answer apply there.
+- **Gemini's own file search** (from Python, without `keep_documents_here`; never in the API server): Google reads the files. Only the limit for unpacked files and the check of the answer apply there.
 - **Reading the disk of the server.** Documents are stored unencrypted. `FLAMEHAVEN_ENC_KEY` encrypts only names and permissions of the keys.
 - **A few characters in the name of a host** without `https://`, such as `word.example.com`: some readers make a link of it, and a click tells its owner the name.
 - **Floods from many addresses**: use a proxy or service for that. Limits are counted in the memory of one server. Behind a proxy on another computer all visitors count as one, unless `FORWARDED_ALLOW_IPS` names the proxy.

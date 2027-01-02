@@ -17,7 +17,7 @@ class TestConfig:
         config = Config(api_key="test-key")
         assert config.api_key == "test-key"
         assert config.max_file_size_mb == 50
-        assert config.default_model == "gemini-2.5-flash"
+        assert config.default_model == "gemini-3.5-flash-lite"
 
     def test_config_validation_no_api_key(self, monkeypatch):
         """Test config validation fails without API key"""

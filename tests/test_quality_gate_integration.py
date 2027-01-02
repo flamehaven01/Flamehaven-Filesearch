@@ -273,7 +273,7 @@ class TestForgePath:
 
         one_doc = stored_docs[:1]
 
-        def fake_rerank(store_name, query, sem_results):
+        def fake_rerank(store_name, query, sem_results, **settings):
             return one_doc
 
         monkeypatch.setattr(indexed_searcher, "_run_hybrid_rerank", fake_rerank)
@@ -297,7 +297,7 @@ class TestForgePath:
         if not stored_docs:
             pytest.skip("No docs in store")
 
-        def fake_rerank(store_name, query, sem_results):
+        def fake_rerank(store_name, query, sem_results, **settings):
             return stored_docs[:1]
 
         monkeypatch.setattr(indexed_searcher, "_run_hybrid_rerank", fake_rerank)
@@ -327,7 +327,7 @@ class TestInhibitPath:
         if not stored_docs:
             pytest.skip("No docs in store")
 
-        def fake_rerank(store_name, query, sem_results):
+        def fake_rerank(store_name, query, sem_results, **settings):
             return stored_docs[:1]
 
         monkeypatch.setattr(indexed_searcher, "_run_hybrid_rerank", fake_rerank)
@@ -350,7 +350,7 @@ class TestInhibitPath:
         if not stored_docs:
             pytest.skip("No docs in store")
 
-        def fake_rerank(store_name, query, sem_results):
+        def fake_rerank(store_name, query, sem_results, **settings):
             return stored_docs[:1]
 
         monkeypatch.setattr(indexed_searcher, "_run_hybrid_rerank", fake_rerank)

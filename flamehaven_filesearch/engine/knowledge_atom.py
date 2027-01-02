@@ -41,6 +41,13 @@ def inject_chunks(
     """Inject a prepared list of chunks into ChronosGrid + atom_store."""
     base_title = os.path.basename(file_abs_path)
     injected = 0
+    vectors: Dict[int, Any] = {}
+    if getattr(embedding_generator, "KNOWS_MEANING", False) is True:
+        # A model on a server: one request for many passages
+        texts = {i: str(c.get("text", "")) for i, c in enumerate(chunks, start=1)}
+        texts = {i: t for i, t in texts.items() if len(t.strip()) >= min_chunk_chars}
+        found = embedding_generator.batch_generate(list(texts.values()))
+        vectors = dict(zip(texts, found))
 
     for idx, chunk_info in enumerate(chunks, start=1):
         chunk = chunk_info.get("text", "")
@@ -52,7 +59,9 @@ def inject_chunks(
         atom_title = f"{base_title}#{frag}"
 
         try:
-            vec = embedding_generator.generate(chunk)
+            vec = vectors.get(idx)
+            if vec is None:
+                vec = embedding_generator.generate(chunk)
             meta: Dict[str, Any] = {
                 "atom_kind": "chunk",
                 "parent_glyph": file_abs_path,

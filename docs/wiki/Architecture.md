@@ -57,6 +57,10 @@ _search_cloud.py — CloudSearchMixin
     _query_vector_backend / _driftlock_validate /
     _extract_grounding_sources / _gemini_search_call
 
+_retrieval.py — RetrievalMixin
+  _ranked_passages: the one ranking of passages, for agents and for language models
+  _meaning_hits / _with_more_passages / _that_fit
+
 _passages.py — PassageMixin
   find_passages / confirm_passage: for a caller with its own language model
 ```
@@ -70,21 +74,26 @@ _passages.py — PassageMixin
 - **Hybrid Mode** – BM25 + ChronosGrid semantic merged by their scores (the
   vectors count 0.3). See [Section 2a](#2a-hybrid-search) below.
 
+With a language model the mode decides which passages come first. The model then also gets
+the next best ones, up to 20 or as many as it can read (`LLM_CONTEXT_TOKENS`): the same
+ones that `POST /api/passages` gives to an agent.
+
 ### LLM Provider Routing
 
 Set `LLM_PROVIDER` to control which backend generates answers:
 
 ```
-_use_provider_rag = (llm_provider != "gemini")
+_use_provider_rag = (llm_provider != "gemini") or (keep_documents_here and api_key)
 
 if _use_provider_rag:
     LocalSearchMixin._provider_search()   # BM25/semantic retrieval + external LLM
         → OllamaProvider  (POST /api/generate via httpx)
         → OpenAIProvider  (openai SDK or compatible endpoint)
         → AnthropicProvider (anthropic SDK)
+        → GeminiProvider  (google-genai SDK; the API server always works like this)
 
 elif _use_native_client:
-    CloudSearchMixin._gemini_search_call()  # Gemini file_search API (cloud RAG)
+    CloudSearchMixin._gemini_search_call()  # Gemini file_search API: only from Python, without keep_documents_here
 
 else:
     LocalSearchMixin._local_search()         # local BM25 / semantic only
@@ -106,6 +115,10 @@ BM25 (k1=1.5, b=0.75)
   Corpus: main docs + chunk atoms (full 2-level coverage)
 
 score(d) = sum(weight_i * score_i(d) / best score_i)   BM25 1.0, vectors 0.3
+
+With vectors of a model (EMBEDDING_PROVIDER=ollama): BM25 counts as much as its best hit
+has of the question (word_coverage, 0 to 1), the vectors 0.4, their scores spread from 0
+to 1, and the vector of the question is made from the question as asked.
 
 Fusion inputs:
   List A: BM25 scored results           (10 by default)

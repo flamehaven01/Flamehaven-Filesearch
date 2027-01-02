@@ -372,6 +372,8 @@ class SearchResponse(BaseModel):
     # The parts of the answer with the title and uri of the document that each is
     # from; absent if a language model wrote the answer
     passages: Optional[List[dict]] = None
+    # Title and uri of every passage that the language model was given
+    evidence: Optional[List[dict]] = None
 
     # Phase 2 additions
     refined_query: Optional[str] = None
@@ -503,7 +505,7 @@ def _open_searcher(config: Config) -> "FlamehavenFileSearch":
     deadline = time.monotonic() + _FOLDER_WAIT_SEC
     while True:
         try:
-            return FlamehavenFileSearch(config=config, allow_offline=True)
+            return FlamehavenFileSearch(config=config, keep_documents_here=True)
         except PersistPathInUse:
             if time.monotonic() >= deadline:
                 raise
@@ -677,10 +679,8 @@ async def health_check(request: Request, response: Response):
     llm_provider = searcher.config.llm_provider if searcher else None
     if searcher and searcher._use_provider_rag and searcher._llm_provider:
         llm_model = searcher._llm_provider.provider_name
-    elif searcher:
-        llm_model = searcher.config.default_model
     else:
-        llm_model = None
+        llm_model = None  # answers are passages
 
     return {
         "status": "healthy" if searcher else "unhealthy",
