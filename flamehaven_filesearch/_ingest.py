@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
+from .engine.format_backends import why_no_text
 from .engine.knowledge_atom import chunk_and_inject, inject_chunks
 from .guard import refuse_file
 from .persistence import VectorFile
@@ -25,6 +26,15 @@ _NO_TEXT = (
     "PDF and Office files need: pip install flamehaven-filesearch[parsers]"
 )
 _NO_TEXT_EMPTY = "The file has no text, so only its name can be found."
+# Not stored: a document without its text looks like one that can be searched
+_REFUSED = {
+    "broken": "The file is damaged or not what its name says: it could not be opened.",
+    "password": "The file is protected with a password. Upload it without one.",
+    "empty": (
+        "The file has no text that can be read. If its pages are scanned, run text "
+        "recognition (OCR) on it and upload it again."
+    ),
+}
 _NO_TEXT_PICTURE = (
     "Text in pictures is not read, so only the name can be found. "
     "The server reads it with VISION_ENABLED=true and VISION_PROVIDER=tesseract."
@@ -229,10 +239,14 @@ class IngestMixin:
                 "message": f"File too large: {size_mb:.1f}MB > {max_size_mb}MB",
             }
 
-        if not self._use_native_client:
-            refusal = refuse_file(file_path, self.config.max_unpacked_size_mb)
-            if refusal:
-                return {"status": "error", "message": refusal}
+        # Gemini decides which formats it takes, but the file is unpacked here too
+        refusal = refuse_file(
+            file_path,
+            self.config.max_unpacked_size_mb,
+            any_format=self._use_native_client,
+        )
+        if refusal:
+            return {"status": "error", "message": refusal}
 
         ext = Path(file_path).suffix.lower()
         supported = _SUPPORTED_EXTS | self._image_extensions()
@@ -267,6 +281,11 @@ class IngestMixin:
         )
 
         extracted_content = file_metadata.pop("_extracted_content", None)
+        if extracted_content == "" and not self._use_native_client:
+            reason = _REFUSED.get(why_no_text(file_path))
+            if reason:
+                logger.warning("Refused %s: %s", file_path, reason)
+                return {"status": "error", "message": reason}
         obsidian_note = file_metadata.pop("_obsidian_note", None)
         with self._index_lock:
             duplicate = self._find_duplicate_upload(
@@ -588,7 +607,9 @@ class IngestMixin:
         if ext in self._image_extensions() | {".tif", ".tiff"}:
             return _NO_TEXT_PICTURE
         newer = _OLD_OFFICE.get(ext)
-        return _NO_TEXT_OLD.format(newer) if newer else _NO_TEXT
+        if newer:
+            return _NO_TEXT_OLD.format(newer)
+        return _NO_TEXT if why_no_text(file_path) == "no parser" else _NO_TEXT_EMPTY
 
     @staticmethod
     def _report_saved(result: Dict[str, Any], saved: Optional[bool]) -> None:

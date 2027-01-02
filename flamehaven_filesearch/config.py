@@ -43,7 +43,7 @@ class Config:
 
     # Local / OpenAI-compatible endpoints
     ollama_base_url: str = "http://localhost:11434"
-    local_model: str = "gemma4:27b"
+    local_model: str = "gemma4:26b"
     openai_base_url: Optional[str] = None  # e.g. https://api.moonshot.cn/v1
 
     max_file_size_mb: int = 50
@@ -94,7 +94,10 @@ class Config:
     oauth_audience: Optional[str] = None
     oauth_jwks_url: Optional[str] = None
     oauth_jwt_secret: Optional[str] = None
-    oauth_required_roles: list = field(default_factory=lambda: ["admin"])
+    # Roles that make a token an admin, and no others
+    oauth_required_roles: list = field(
+        default_factory=lambda: ["admin", "filesearch-admin", "fs-admin"]
+    )
     oauth_cache_ttl_sec: int = 300
 
     # PostgreSQL backend configuration
@@ -298,7 +301,7 @@ class Config:
             openai_api_key=os.getenv("OPENAI_API_KEY"),
             anthropic_api_key=os.getenv("ANTHROPIC_API_KEY"),
             ollama_base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
-            local_model=os.getenv("LOCAL_MODEL", "gemma4:27b"),
+            local_model=os.getenv("LOCAL_MODEL", "gemma4:26b"),
             openai_base_url=os.getenv("OPENAI_BASE_URL") or None,
             max_file_size_mb=int(os.getenv("MAX_FILE_SIZE_MB", "50")),
             max_unpacked_size_mb=int(os.getenv("MAX_UNPACKED_SIZE_MB", "200")),
@@ -356,7 +359,9 @@ class Config:
             oauth_jwt_secret=os.getenv("OAUTH_JWT_SECRET"),
             oauth_required_roles=[
                 role.strip()
-                for role in os.getenv("OAUTH_REQUIRED_ROLES", "admin").split(",")
+                for role in os.getenv(
+                    "OAUTH_REQUIRED_ROLES", "admin,filesearch-admin,fs-admin"
+                ).split(",")
                 if role.strip()
             ],
             oauth_cache_ttl_sec=int(os.getenv("OAUTH_CACHE_TTL_SEC", "300")),

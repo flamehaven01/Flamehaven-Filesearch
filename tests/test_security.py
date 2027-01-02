@@ -105,8 +105,12 @@ class TestPathTraversalProtection:
         assert response.status_code == 400
         assert "Invalid filename" in response.json().get("detail", "")
 
-    def test_legitimate_filenames(self, client):
+    def test_legitimate_filenames(self, client, monkeypatch):
         """Test that legitimate filenames are accepted"""
+        # about the names only: what is in these files is no PDF and no DOCX
+        monkeypatch.setattr(
+            "flamehaven_filesearch._ingest.why_no_text", lambda path: ""
+        )
         legitimate_files = [
             "document.pdf",
             "report_2025.txt",

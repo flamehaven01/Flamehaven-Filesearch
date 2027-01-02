@@ -58,18 +58,18 @@ def validate_oauth_token(
     if not token or not is_jwt_format(token):
         return None
 
-    options = {"verify_aud": bool(config.oauth_audience)}
+    audience = config.oauth_audience or None
     payload = None
 
+    # Without an audience PyJWT refuses every token that names one (RFC 7519, 4.1.3)
     try:
         if config.oauth_jwt_secret:
             payload = jwt.decode(
                 token,
                 config.oauth_jwt_secret,
                 algorithms=["HS256"],
-                audience=config.oauth_audience,
+                audience=audience,
                 issuer=config.oauth_issuer,
-                options=options,
             )
         elif config.oauth_jwks_url:
             client = _get_jwks_client(config.oauth_jwks_url)
@@ -78,17 +78,35 @@ def validate_oauth_token(
                 token,
                 signing_key.key,
                 algorithms=["RS256", "RS384", "RS512"],
-                audience=config.oauth_audience,
+                audience=audience,
                 issuer=config.oauth_issuer,
-                options=options,
             )
         else:
             return None
+    except jwt.InvalidAudienceError as e:
+        log_wrong_audience(token, audience, "OAUTH_AUDIENCE")
+        logger.debug("OAuth token validation failed: %s", e)
+        return None
     except Exception as e:
         logger.debug("OAuth token validation failed: %s", e)
         return None
 
     return token_info(payload, config.oauth_audience)
+
+
+def log_wrong_audience(token: str, expected: Optional[str], setting: str) -> None:
+    """Say why a token with a right signature is refused, and what would accept it."""
+    found = jwt.decode(token, options={"verify_signature": False}).get("aud")
+    if expected:
+        logger.warning("Token refused: it is for %r, not for %s", found, setting)
+    else:
+        logger.warning(
+            "Token refused: it is for %r, and %s is not set. If that name stands for "
+            "this server, set %s to it.",
+            found,
+            setting,
+            setting,
+        )
 
 
 def token_info(
@@ -145,8 +163,6 @@ def oauth_permissions(
     admin_roles = {role.strip().lower() for role in config.oauth_required_roles}
     for role in oauth_info.roles:
         role_norm = role.strip().lower()
-        if role_norm in {"admin", "filesearch-admin", "fs-admin"}:
-            permissions.append("admin")
         if role_norm in admin_roles:
             permissions.append("admin")
 
