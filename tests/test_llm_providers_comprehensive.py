@@ -309,10 +309,10 @@ class TestOllamaProvider:
     def test_missing_package_is_named_at_the_start(self, monkeypatch):
         monkeypatch.setitem(sys.modules, "httpx", None)
         with pytest.raises(ImportError, match=r"filesearch\[ollama\]"):
-            OllamaProvider(model="gemma4:4b")
+            OllamaProvider(model="gemma4:e4b")
 
     def test_provider_name(self):
-        p = OllamaProvider(model="gemma4:4b")
+        p = OllamaProvider(model="gemma4:e4b")
         assert "ollama" in p.provider_name
         assert "gemma4" in p.provider_name
 
@@ -322,13 +322,13 @@ class TestOllamaProvider:
         mock_resp.json.return_value = {"response": "ollama answer"}
 
         with patch("httpx.post", return_value=mock_resp):
-            p = OllamaProvider(model="gemma4:4b")
+            p = OllamaProvider(model="gemma4:e4b")
             result = p.generate("hello", 100, 0.5)
             assert result == "ollama answer"
 
     def test_generate_failure_returns_empty(self):
         with patch("httpx.post", side_effect=RuntimeError("connection refused")):
-            p = OllamaProvider(model="gemma4:4b")
+            p = OllamaProvider(model="gemma4:e4b")
             result = p.generate("hello", 100, 0.5)
             assert result == ""
 
@@ -338,7 +338,7 @@ class TestOllamaProvider:
         mock_resp.json.return_value = {}
 
         with patch("httpx.post", return_value=mock_resp):
-            p = OllamaProvider(model="gemma4:4b")
+            p = OllamaProvider(model="gemma4:e4b")
             result = p.generate("hello", 100, 0.5)
             assert result == ""
 
@@ -355,7 +355,7 @@ class TestOllamaProvider:
         mock_ctx.iter_lines = MagicMock(return_value=iter(lines))
 
         with patch("httpx.stream", return_value=mock_ctx):
-            p = OllamaProvider(model="gemma4:4b")
+            p = OllamaProvider(model="gemma4:e4b")
             tokens = list(p.stream("hi", 100, 0.5))
             assert "Hello" in tokens
             assert " world" in tokens
@@ -383,7 +383,7 @@ class TestCreateLlmProvider:
         cfg.openai_api_key = "oai_key"
         cfg.openai_base_url = None
         cfg.anthropic_api_key = "anth_key"
-        cfg.local_model = "gemma4:4b"
+        cfg.local_model = "gemma4:e4b"
         cfg.ollama_base_url = "http://localhost:11434"
         return cfg
 

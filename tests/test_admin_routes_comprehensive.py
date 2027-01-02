@@ -130,7 +130,7 @@ class TestTryOAuthAdmin:
         cfg.oauth_jwt_secret = secret
         cfg.oauth_audience = None
         cfg.oauth_issuer = None
-        cfg.oauth_required_roles = []
+        cfg.oauth_required_roles = ["admin"]
         result = _try_oauth_admin(token, cfg)
         assert result == "adminuser"
 

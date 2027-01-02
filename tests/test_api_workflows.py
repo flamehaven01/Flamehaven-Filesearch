@@ -162,8 +162,12 @@ class TestUploadResult:
 
     def test_file_without_readable_text_says_so(self, client):
         sent = _upload(client, "broken.pdf", b"%PDF-1.4 not really")
-        assert sent.status_code == 200
-        assert "No text" in sent.json()["message"]
+        try:
+            import pymupdf  # noqa: F401
+        except ImportError:
+            pytest.importorskip("pypdf", reason="without a parser it is stored")
+        assert sent.status_code == 400
+        assert "damaged" in sent.json()["message"]
         assert _upload(client, "a.txt", "text").json()["message"] is None
 
     def test_says_whether_it_was_saved(self, client, monkeypatch):

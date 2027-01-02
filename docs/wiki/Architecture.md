@@ -100,7 +100,7 @@ else:
 ```
 
 The active provider and model are exposed at `/health` as `llm_provider` and
-`llm_model` (e.g. `"ollama/gemma4:27b"`), and in `/api/metrics` via
+`llm_model` (e.g. `"ollama/gemma4:26b"`), and in `/api/metrics` via
 `config.llm_provider` / `config.local_model`.
 
 ### 2a. Hybrid Search

@@ -115,6 +115,10 @@ def _upload(base_url: str, api_key: str, store: str, root: Path, path: Path) -> 
         if r.status_code == 429:
             print(f"[watch] ⏳ rate limited on {path.name} — will retry next cycle")
             return False
+        if r.status_code in (400, 413):
+            # refused for what is in it: again only when the file changes
+            print(f"[watch] [REFUSED] {path.name}: {r.text[:300]}")
+            return True
         print(f"[watch] ⚠️ {path.name}: {r.status_code} {r.text[:120]}")
         return False
     except Exception as e:

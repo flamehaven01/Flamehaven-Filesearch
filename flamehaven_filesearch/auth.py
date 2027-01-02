@@ -21,7 +21,7 @@ from typing import List, Optional, Tuple
 import jwt
 
 from .encryption import encryption_service
-from .oauth import oauth_has_admin, token_info
+from .oauth import log_wrong_audience, oauth_has_admin, token_info
 
 logger = logging.getLogger(__name__)
 
@@ -503,19 +503,20 @@ class OIDCIAMProvider(IAMProvider):
 
     def validate_admin_token(self, token: str) -> Optional[str]:
         try:
-            options = {"verify_aud": bool(self.audience)}
             payload = jwt.decode(
                 token,
                 self.secret,
                 algorithms=["HS256"],
-                audience=self.audience,
+                audience=self.audience or None,
                 issuer=self.issuer,
-                options=options,
             )
             info = token_info(payload)
             if oauth_has_admin(info):
                 return info.subject
             logger.warning("[OIDC] Token of %s has no admin role", info.subject)
+            return None
+        except jwt.InvalidAudienceError:
+            log_wrong_audience(token, self.audience, "FLAMEHAVEN_OIDC_AUDIENCE")
             return None
         except Exception as exc:
             logger.debug("[OIDC] Token validation failed: %s", exc)

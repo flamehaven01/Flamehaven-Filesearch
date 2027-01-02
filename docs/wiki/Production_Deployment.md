@@ -109,9 +109,12 @@ server sees all visitors as one.
 | More load | Separate instances with separate `PERSIST_PATH` folders, e.g. one per team |
 
 The index lives in the memory of one process. Several workers or replicas do not
-see each other's uploads, and with the same `PERSIST_PATH` they overwrite each
-other's files. `flamehaven-api` therefore always starts one worker; do not run
-the app with several workers through Uvicorn or Gunicorn. Uploads and searches
+see each other's uploads, and with the same `PERSIST_PATH` they would overwrite each
+other's files. So the first process locks the folder; another one waits 10 seconds
+for it and then stops. `flamehaven-api` always starts one worker; do not run
+the app with several workers through Uvicorn or Gunicorn. In a rolling update, stop
+the old server first. The lock ends with its process, also after a crash. A network
+file system without locks gives a warning in the log and no protection. Uploads and searches
 run in threads, so the server keeps answering while a large file is read.
 
 ---

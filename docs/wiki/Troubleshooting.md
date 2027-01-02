@@ -49,6 +49,7 @@ PY
 |---------|-----|
 | `RuntimeError: Event loop is closed` on Windows | Use `python -m uvicorn flamehaven_filesearch.api:app --reload --loop asyncio` |
 | `Address already in use` | Another process occupies `:8000`. Kill it or set `PORT=8080`. |
+| `PERSIST_PATH ... is in use by another process` | Another server or script has the folder open. Stop it, send the files to its API, or use another folder. No file needs to be deleted. |
 | Logs show `Service not initialized` | Startup hook failed. Run `ENVIRONMENT=development flamehaven-api` to get verbose tracebacks. |
 
 **Checklist:**
@@ -71,6 +72,9 @@ you genuinely need to import such files, rename them before upload.
 ### Refused or shortened files
 
 - "Not a text file": a binary file with an extension that has no parser.
+- "The file has no text that can be read": often a scan. Run text recognition on it
+  first, e.g. `ocrmypdf in.pdf out.pdf`.
+- "The file is damaged ...": open it in its own program and save it again.
 - "The file unpacks to ...": raise `MAX_UNPACKED_SIZE_MB` if you trust the file.
 - Text is missing from the results: hidden, white or tiny text is not indexed. The log
   says how many invisible characters were left out.

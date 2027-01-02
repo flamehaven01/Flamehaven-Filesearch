@@ -64,8 +64,9 @@ keep files with the same name in different folders apart.
 - `deduplicated`: `true` if the store already had this content under this name.
 - `message`: set if no text could be read from the file or it was not saved.
 
-HTTP 400: a binary file that is no supported document, or an Office file that unpacks to
-more than `MAX_UNPACKED_SIZE_MB`. HTTP 413: larger than `MAX_FILE_SIZE_MB`. Text that a
+HTTP 400: a binary file that is no supported document, an Office file that unpacks to
+more than `MAX_UNPACKED_SIZE_MB`, or a PDF or Office file that is damaged, has a password
+or has no text, such as a scan. HTTP 413: larger than `MAX_FILE_SIZE_MB`. Text that a
 reader of the file cannot see is not indexed, see
 [Document_Parsing.md](Document_Parsing.md#hidden-text).
 
@@ -466,7 +467,7 @@ engine could not start.
     "disk_free_gb": 120.5
   },
   "llm_provider": "ollama",
-  "llm_model": "ollama/gemma4:27b"
+  "llm_model": "ollama/gemma4:26b"
 }
 ```
 

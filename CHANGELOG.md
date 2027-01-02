@@ -80,6 +80,25 @@ visitors that only look local.
   `FLAMEHAVEN_METRICS_LOCAL_ACCESS=1` if no proxy runs on that computer.
 - **Python 3.8, 3.9 and 3.10 do not get this version**: pip installs 1.10.0 there, without
   these fixes and without a word. Use Python 3.11 or newer.
+- **OAuth: set `OAUTH_AUDIENCE`** (and `FLAMEHAVEN_OIDC_AUDIENCE` with
+  `FLAMEHAVEN_IAM_PROVIDER=oidc`) if your tokens have an `aud` claim, which most identity
+  providers write. Without it such tokens are now refused with HTTP 401 or 403. The log
+  says which name the token has. Tokens without `aud` work as before while the setting is
+  empty.
+- **OAuth: `OAUTH_REQUIRED_ROLES` is now the whole list of admin roles.** If you set it and
+  also rely on `admin`, `filesearch-admin` or `fs-admin`, add them to it. If you do not set
+  it, these three are admin as before. An empty value means: no role is admin.
+- **Only one process can use a `PERSIST_PATH`.** A second server waits 10 seconds for it
+  and then stops with a message; a Python program gets `PersistPathInUse` at once. That
+  concerns Uvicorn or Gunicorn with several workers, two containers with one volume, and
+  scripts that open the folder of a running server: send the files to its API instead. The
+  lock ends with the process, also after a crash or `kill -9`; there is no file to delete.
+  A program that is done with the folder before it ends can call `searcher.close()`.
+- **Scanned, damaged and password-protected PDF and Office files are refused** with HTTP
+  400 and the reason. Before, they were stored under their name only. What is stored
+  already stays. Empty files and pictures are stored as before.
+- **Ollama: the default model is `gemma4:26b`** (`ollama pull gemma4:26b`, about 18 GB).
+  The old default `gemma4:27b` never existed. Smaller ones: `gemma4:e4b`, `gemma4:e2b`.
 
 ### Security
 
@@ -91,11 +110,26 @@ visitors that only look local.
   a key, with the names of all stores.
 - The log says who opened or deleted which document or store, and who was refused
   ([Production_Deployment.md](docs/wiki/Production_Deployment.md#audit-log)).
+- Links got past the check of the answer right after `_` or Hangul
+  (`_https://..._`, `내용https://...`). E-mail addresses that are not in the documents are
+  removed now too, and an unknown host without a protocol is cut off from what follows it
+  (`host.com /?d=...`), because some readers make links of both.
+- With Gemini's file search, Office files were unpacked on this computer without the check
+  of `MAX_UNPACKED_SIZE_MB`.
+- An OAuth or OIDC token for another program of the same identity provider was accepted if
+  no audience was set, and with an admin role it was admin here.
+- The roles `admin`, `filesearch-admin` and `fs-admin` were admin whatever
+  `OAUTH_REQUIRED_ROLES` said.
 
 ### Fixed
 
 - `/metrics` and `/prometheus` refused `FLAMEHAVEN_ADMIN_KEY`, with which the documentation
   sets up Prometheus.
+- Two processes with the same `PERSIST_PATH` deleted each other's documents without a word.
+- A PDF or Office file without readable text was reported as `success`, with the advice to
+  install parsers that were installed.
+- Searches that found only such documents answered `Hybrid: BM25+semantic fusion.` or
+  nothing. Now: `No text could be read from the documents that were found.`
 - With `LLM_PROVIDER=ollama` but without the package for it, the server started and every
   search failed, while `/health` said that all is well. Now `/health` answers 503 and the
   log names the command that installs it, as with OpenAI and Anthropic:

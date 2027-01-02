@@ -26,6 +26,8 @@ from .guard import AnswerFilter, build_prompt, hide_keys
 
 logger = logging.getLogger(__name__)
 _PROMPT_CHARS_PER_DOC = 1200
+# The answer if documents were found by their names only, as with pictures
+_NO_TEXT_FOUND = "No text could be read from the documents that were found."
 # Hybrid search: the vectors are hashes of words and parts of words. With the same
 # weight as BM25 they put the right document first less often than BM25 alone, see
 # docs/wiki/Benchmarks.md
@@ -969,8 +971,7 @@ class LocalSearchMixin:
                 for d in exact_docs[: self.config.max_sources]
             ]
             answer = (
-                self._quote(store_name, exact_docs, query, passages)
-                or "Found exact note match."
+                self._quote(store_name, exact_docs, query, passages) or _NO_TEXT_FOUND
             )
             meta_learner.record(store_name, search_mode, exact_confidence)
             self._run_meta_adapt(store_name, meta_learner)
@@ -1023,7 +1024,7 @@ class LocalSearchMixin:
 
                 answer = (
                     self._quote(store_name, answer_docs, query, passages)
-                    or "Hybrid: BM25+semantic fusion."
+                    or _NO_TEXT_FOUND
                 )
                 meta_learner.record(store_name, search_mode, confidence)
                 self._run_meta_adapt(store_name, meta_learner)
@@ -1077,7 +1078,7 @@ class LocalSearchMixin:
                     backstop_docs = exact_note[0]
                 answer = (
                     self._quote(store_name, backstop_docs, query, passages)
-                    or "Found related content via lexical backstop."
+                    or _NO_TEXT_FOUND
                 )
                 sources = [
                     {"title": doc["title"], "uri": doc["uri"]}
@@ -1092,7 +1093,11 @@ class LocalSearchMixin:
                 {"title": doc["title"], "uri": doc["uri"]}
                 for doc, _ in matches[: self.config.max_sources]
             ]
-            answer = self._quote(store_name, [p for _, p in matches], query, passages)
+            found_passages = [passage for _, passage in matches]
+            answer = (
+                self._quote(store_name, found_passages, query, passages)
+                or _NO_TEXT_FOUND
+            )
 
         first = self._canonical_uri(sources[0]["uri"]) if sources else ""
         exact_first = bool(
@@ -1170,11 +1175,7 @@ class LocalSearchMixin:
         resolved = self._dedupe_doc_clusters(resolved, max_per_cluster=2)
         if not resolved:
             return None
-        answer = self._quote(store_name, resolved, query, passages) or (
-            "Found related content via semantic search."
-            if search_mode == "semantic"
-            else "Found related items based on multimodal similarity."
-        )
+        answer = self._quote(store_name, resolved, query, passages) or _NO_TEXT_FOUND
         sources = [
             {"title": d["title"], "uri": d["uri"]}
             for d in resolved[: self.config.max_sources]

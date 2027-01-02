@@ -219,7 +219,7 @@ class OllamaProvider(AbstractLLMProvider):
     """Local model inference via Ollama REST API (zero API key required).
 
     Supported models (install with `ollama pull <model>`):
-      gemma4:27b  gemma4:4b   gemma4:2b   (Google Gemma 4 — 128K / 256K ctx)
+      gemma4:26b  gemma4:e4b   gemma4:e2b   (Google Gemma 4 — 128K / 256K ctx)
       qwen2.5:7b  qwen2.5:14b qwen2.5:32b (Alibaba Qwen 2.5)
       mistral     llama3.2    phi4         (and any Ollama-hosted model)
 

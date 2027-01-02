@@ -15,10 +15,12 @@ etc.) are still guarded with ImportError inside each backend.
 
 import io
 import logging
+import os
 import re
 import subprocess
 import zipfile
 from abc import ABC, abstractmethod
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Type
 
 from ..guard import without_comments
@@ -404,6 +406,66 @@ _ALL_BACKENDS: List[Type[AbstractFormatBackend]] = [
 # ---------------------------------------------------------------------------
 # Private helpers shared by multiple backends
 # ---------------------------------------------------------------------------
+
+
+_WORD = DOCXBackend.supported_extensions
+_EXCEL = {".xlsx", ".xlsm"}
+_POWERPOINT = PPTXBackend.supported_extensions - {".ppt"}
+
+
+def why_no_text(file_path: str) -> str:
+    """
+    Why extract_text() gave nothing for a PDF or Office file that is not empty.
+
+    Returns "no parser" (not installed), "broken", "password" or "empty" (it opens,
+    but has no text), and "" for other formats.
+    """
+    ext = Path(file_path).suffix.lower()
+    if not os.path.getsize(file_path):
+        return ""
+    try:
+        if ext == ".pdf":
+            return _why_no_pdf_text(file_path)
+        if ext in _WORD:
+            import docx
+
+            _open_office(docx.Document, file_path, "wordprocessingml.document.main+xml")
+        elif ext in _EXCEL:
+            import openpyxl
+
+            openpyxl.load_workbook(file_path, read_only=True).close()
+        elif ext in _POWERPOINT:
+            from pptx import Presentation
+
+            _open_office(
+                Presentation, file_path, "presentationml.presentation.main+xml"
+            )
+        else:
+            return ""
+    except ImportError:
+        return "no parser"
+    except Exception:
+        # Office files with a password are no zip archives but OLE containers
+        with open(file_path, "rb") as handle:
+            ole = handle.read(8) == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+        return "password" if ole and ext != ".pdf" else "broken"
+    return "empty"
+
+
+def _why_no_pdf_text(file_path: str) -> str:
+    try:
+        import pymupdf
+    except ImportError:
+        from pypdf import PdfReader
+
+        reader = PdfReader(file_path)
+        if reader.is_encrypted and not reader.decrypt(""):
+            return "password"
+        return "empty" if len(reader.pages) else "broken"
+    with pymupdf.open(file_path) as document:
+        if document.needs_pass:
+            return "password"
+        return "empty" if document.page_count else "broken"
 
 
 # Letters of this size are dots, on paper and on a screen
