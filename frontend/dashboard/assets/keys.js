@@ -1,7 +1,10 @@
 import { $, $$, api, ask, askFor, count, day, el, enter, fail, say, useKey } from "./common.js";
 
 const NO_LIMIT = 1e12;
-const MAY = { search: "search", upload: "add", stores: "manage stores", admin: "everything" };
+const MAY = {
+  search: "search", "documents:read": "open documents", upload: "add", "documents:delete": "delete documents",
+  stores: "manage stores", admin: "everything",
+};
 let keys = [];
 let used = {};
 

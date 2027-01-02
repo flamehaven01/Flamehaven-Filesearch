@@ -36,7 +36,8 @@ class CreateAPIKeyRequest(BaseModel):
     name: str = Field(..., description="Friendly name for the key")
     permissions: Optional[List[str]] = Field(
         default=None,
-        description="Permissions list. Default: [upload, search, stores]",
+        description="Permissions list. Default: [upload, search, stores]. To see and "
+        "open whole documents: documents:read, to delete single ones: documents:delete",
     )
     rate_limit_per_minute: int = Field(
         default=100, ge=1, description="Rate limit in requests per minute"

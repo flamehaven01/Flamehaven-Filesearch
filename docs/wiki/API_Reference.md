@@ -24,15 +24,20 @@ that maps to `admin` (e.g., `filesearch:admin`).
 | Search       | `search`            |
 | Upload       | `upload`            |
 | Store Mgmt   | `stores`            |
+| See and open whole documents | `documents:read` |
+| Delete single documents | `documents:delete` |
 | Admin        | `admin` (includes all of the above) |
 
 A key without the needed permission gets HTTP 403, an expired key HTTP 401.
 `POST /api/admin/keys` creates keys with `upload`, `search` and `stores`; ask for
-`admin` explicitly in `permissions`.
+`documents:read`, `documents:delete` and `admin` explicitly in `permissions`.
+
+`documents:read` and `documents:delete` exist since v1.12.1, and no older key has them. In
+v1.12.0 `search` opened documents and `stores` deleted them. OAuth tokens: scopes
+`filesearch:documents:read` and `filesearch:documents:delete`, only with the prefix.
 
 The permission `store:NAME` limits a key to that store: other stores give HTTP 403 and
-are not listed. It can be given several times, together with `search`, `upload` or
-`stores`. A key without any `store:` may use all stores, and so may `admin`. OAuth
+are not listed. It can be given several times, together with the permissions above. A key without any `store:` may use all stores, and so may `admin`. OAuth
 tokens: scope `filesearch:store:NAME`.
 
 Requests beyond the key's
@@ -309,7 +314,7 @@ Not available with Gemini's own file search.
 
 ### `GET /api/documents`
 
-The documents of a `store` by title. Permission `search`. `find` keeps those with this
+The documents of a `store` by title. Permission `documents:read`. `find` keeps those with this
 text in their title or path; `limit` (1 to 1000, default 100) and `skip` get them in
 parts, `total` counts all of them.
 
@@ -337,12 +342,14 @@ parts, `total` counts all of them.
 ### `GET /api/documents/text`
 
 One document, by `store` and `uri`: the fields above and its `text`, as the search reads
-it. Access keys in it are replaced as in answers. Permission `search`.
+it. Access keys in it are replaced as in answers. Permission `documents:read`. The
+[audit log](Production_Deployment.md#audit-log) says who opened which document.
 
 ### `DELETE /api/documents`
 
 Deletes one document, by `store` and `uri`, from the index and from the disk or the
-database. Permission `stores`.
+database. Permission `documents:delete`; a key with `stores` can still delete the whole
+store.
 
 ### `GET /api/me`
 
@@ -441,7 +448,7 @@ engine could not start.
 ```json
 {
   "status": "healthy",
-  "version": "1.12.0",
+  "version": "1.12.1",
   "uptime_seconds": 3600.0,
   "uptime_formatted": "1h 0m 0s",
   "uptime": "1h 0m 0s",
@@ -478,9 +485,11 @@ Metrics in the Prometheus format, including:
 
 Notes:
 - Disabled by default. Enable with `FLAMEHAVEN_METRICS_ENABLED=1`.
-- Requires admin permission, except for programs and pages on the same computer. This also
-  applies to `/metrics`. Requests from a private network, through a proxy, from another
-  container or from another web site need the key.
+- Requires an admin key (`FLAMEHAVEN_ADMIN_KEY`, or a key with `admin`), also on the
+  computer of the server. This also applies to `/metrics`.
+- `FLAMEHAVEN_METRICS_LOCAL_ACCESS=1` lets programs on the computer of the server in
+  without a key. Do not set it if a proxy runs there: without a forwarding header its
+  visitors look like local programs.
 
 ---
 

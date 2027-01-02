@@ -57,6 +57,7 @@ from slowapi.util import get_remote_address
 from . import batch_routes
 
 # Import routers
+from .admin_routes import _get_admin_user as get_admin_user
 from .admin_routes import admin_of, router as admin_router
 from .ws_routes import router as ws_router
 from . import ws_routes as _ws_routes
@@ -84,15 +85,22 @@ from .middlewares import (
     get_request_id,
 )
 from .security import (
+    DELETE_DOCUMENTS,
+    READ_DOCUMENTS,
+    audit,
+    document_grant,
     extract_api_key,
     get_current_api_key,
     has_permission,
     is_local_request,
+    legacy_document_access,
     may_use_store,
     only_stores,
     optional_api_key,
+    require_document_permission,
     require_permission,
     require_store,
+    switched_on,
 )
 from . import __version__ as _VERSION
 from .usage_middleware import UsageTrackingMiddleware
@@ -139,8 +147,11 @@ _MIN_FAS_KEY_LENGTH = 16
 
 
 def _metrics_enabled() -> bool:
-    value = os.getenv("FLAMEHAVEN_METRICS_ENABLED", "")
-    return value.strip().lower() in {"1", "true", "yes", "on"}
+    return switched_on(os.getenv("FLAMEHAVEN_METRICS_ENABLED"))
+
+
+def _metrics_open_to_this_computer() -> bool:
+    return switched_on(os.getenv("FLAMEHAVEN_METRICS_LOCAL_ACCESS"))
 
 
 def _normalize_vector_backend(value: Optional[str]) -> Optional[str]:
@@ -157,18 +168,33 @@ def _normalize_vector_backend(value: Optional[str]) -> Optional[str]:
     return normalized
 
 
-def _enforce_metrics_access(request: Request, api_key: Optional[APIKeyInfo]) -> None:
-    # The dashboard and tools on the same computer need no key
-    if is_local_request(request):
+async def _metrics_access(request: Request) -> None:
+    """
+    Dependency: refuses everybody without an admin key.
+
+    A proxy on the same computer that adds no header looks like a local program, so
+    local requests are let in only if whoever runs the server asks for it.
+    """
+    if _metrics_open_to_this_computer() and is_local_request(request):
         return
-    # External requests require METRICS_ENABLED AND admin permission
     if not _metrics_enabled():
         raise HTTPException(status_code=404, detail="Not found")
-    if not api_key or "admin" not in (api_key.permissions or []):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin permission required",
-        )
+    if "authorization" in request.headers:
+        try:
+            get_admin_user(request)
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+                raise
+        else:
+            return
+    else:
+        api_key = await optional_api_key(request)  # X-API-Key
+        if api_key and "admin" in (api_key.permissions or []):
+            return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Admin permission required",
+    )
 
 
 def _internal_error(request_id: str) -> HTTPException:
@@ -519,6 +545,22 @@ def _init_metrics() -> None:
         logger.warning("Failed to initialize metrics collector: %s", exc)
 
 
+def _warn_of_open_doors() -> None:
+    """Settings that allow more than the keys say must not be forgotten."""
+    if legacy_document_access():
+        logger.warning(
+            "FLAMEHAVEN_LEGACY_DOCUMENT_ACCESS is on: every key with 'search' can open "
+            "whole documents and every key with 'stores' can delete them. Give keys "
+            "documents:read or documents:delete instead and switch it off; a later "
+            "version will remove it"
+        )
+    if _metrics_open_to_this_computer():
+        logger.warning(
+            "FLAMEHAVEN_METRICS_LOCAL_ACCESS is on: /metrics and /prometheus need no "
+            "key on this computer. Do not use it behind a proxy on this computer"
+        )
+
+
 def initialize_services(force: bool = False) -> None:
     """Initialize searcher, cache, and metrics."""
     global searcher, search_cache, startup_time
@@ -530,6 +572,7 @@ def initialize_services(force: bool = False) -> None:
     search_cache = _init_cache(config)
     register_search_cache(search_cache)
     _init_metrics()
+    _warn_of_open_doors()
     # Ensure the configured FAS_API_KEY survives restarts (P1-2 fix).
     fas_key = os.getenv("FAS_API_KEY", "").strip()
     if len(fas_key) >= _MIN_FAS_KEY_LENGTH:
@@ -1282,6 +1325,19 @@ async def confirm_passage(
     return _checked(result, get_request_id(request))
 
 
+def _audit_result(
+    request: Request,
+    api_key: APIKeyInfo,
+    action: str,
+    result: dict,
+    store: str,
+    uri: Optional[str] = None,
+) -> None:
+    outcome = "done" if result["status"] == "success" else "failed"
+    granted_by = getattr(request.state, "granted_by", None)
+    audit(request, api_key, action, outcome, store, uri, granted_by)
+
+
 # Documents
 @app.get("/api/documents", tags=["Documents"])
 @limiter.limit(_SEARCH_RATE)
@@ -1291,10 +1347,14 @@ async def list_documents(
     find: str = Query(default="", description="Part of the title or path"),
     limit: int = Query(default=100, ge=1, le=1000),
     skip: int = Query(default=0, ge=0),
-    api_key: APIKeyInfo = Depends(require_permission("search")),
+    api_key: APIKeyInfo = Depends(
+        require_document_permission(READ_DOCUMENTS, "document.list")
+    ),
 ):
-    """The documents of a store by title (Rate limited: 100/min)"""
-    require_store(api_key, store)
+    """
+    The documents of a store by title; needs the permission "documents:read"
+    (Rate limited: 100/min)
+    """
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
     result = await run_in_threadpool(searcher.list_documents, store, find, limit, skip)
@@ -1307,16 +1367,18 @@ async def read_document(
     request: Request,
     uri: str = Query(..., description="The uri of a document or source"),
     store: str = Query(default="default", description="Store name"),
-    api_key: APIKeyInfo = Depends(require_permission("search")),
+    api_key: APIKeyInfo = Depends(
+        require_document_permission(READ_DOCUMENTS, "document.read")
+    ),
 ):
     """
-    The text that was read from a file, without access keys that stand in it
-    (Rate limited: 100/min)
+    The text that was read from a file, without access keys that stand in it; needs the
+    permission "documents:read" (Rate limited: 100/min)
     """
-    require_store(api_key, store)
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
     result = await run_in_threadpool(searcher.read_document, store, uri)
+    _audit_result(request, api_key, "document.read", result, store, uri)
     return _checked(result, get_request_id(request))
 
 
@@ -1326,16 +1388,17 @@ async def delete_document(
     request: Request,
     uri: str = Query(..., description="The uri of a document"),
     store: str = Query(default="default", description="Store name"),
-    api_key: APIKeyInfo = Depends(require_permission("stores")),
+    api_key: APIKeyInfo = Depends(
+        require_document_permission(DELETE_DOCUMENTS, "document.delete")
+    ),
 ):
     """
-    Delete a document; needs the permission "stores", as deleting a store does
-    (Rate limited: 100/min)
+    Delete a document; needs the permission "documents:delete" (Rate limited: 100/min)
     """
-    require_store(api_key, store)
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
     result = await run_in_threadpool(searcher.delete_document, store, uri)
+    _audit_result(request, api_key, "document.delete", result, store, uri)
     _index_changed()
     return _checked(result, get_request_id(request))
 
@@ -1378,6 +1441,10 @@ async def about_this_key(request: Request, key: str = Depends(extract_api_key)):
             **{
                 name: bool(info and has_permission(info, name))
                 for name in ("search", "upload", "stores")
+            },
+            **{
+                name: bool(info and document_grant(info, name))
+                for name in (READ_DOCUMENTS, DELETE_DOCUMENTS)
             },
             "admin": admin,
         },
@@ -1507,6 +1574,10 @@ async def delete_store(
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
 
     result = await run_in_threadpool(searcher.delete_store, store_name)
+    request.state.granted_by = (
+        "stores" if "stores" in (api_key.permissions or []) else "admin"
+    )
+    _audit_result(request, api_key, "store.delete", result, store_name)
     _index_changed()
     result["request_id"] = request_id
 
@@ -1519,9 +1590,7 @@ async def delete_store(
 # Metrics endpoints
 @app.get("/prometheus", tags=["Monitoring"])
 @limiter.limit("100/minute")
-async def prometheus_metrics(
-    request: Request, api_key: Optional[APIKeyInfo] = Depends(optional_api_key)
-):
+async def prometheus_metrics(request: Request, _: None = Depends(_metrics_access)):
     """
     Prometheus metrics endpoint (Rate limited: 100/min)
 
@@ -1537,8 +1606,6 @@ async def prometheus_metrics(
         - Error metrics
         - System metrics (CPU, memory, disk)
     """
-    _enforce_metrics_access(request, api_key)
-
     # Update stores count
     if searcher:
         stores = searcher.list_stores()
@@ -1551,17 +1618,13 @@ async def prometheus_metrics(
 
 @app.get("/metrics", response_model=MetricsResponse, tags=["Monitoring"])
 @limiter.limit("100/minute")
-async def get_metrics(
-    request: Request, api_key: Optional[APIKeyInfo] = Depends(optional_api_key)
-):
+async def get_metrics(request: Request, _: None = Depends(_metrics_access)):
     """
     Get enhanced service metrics with cache statistics (Rate limited: 100/min)
 
     Returns:
         Current metrics, configuration, system info, and cache statistics
     """
-    _enforce_metrics_access(request, api_key)
-
     if not searcher:
         raise ServiceUnavailableError("FileSearch", "Service not initialized")
 
@@ -1593,11 +1656,9 @@ async def get_metrics(
     include_in_schema=False,
 )
 @limiter.limit("100/minute")
-async def get_api_metrics(
-    request: Request, api_key: Optional[APIKeyInfo] = Depends(optional_api_key)
-):
+async def get_api_metrics(request: Request, _: None = Depends(_metrics_access)):
     """Alias for /metrics — used by dashboard frontend."""
-    return await get_metrics(request, api_key)
+    return await get_metrics(request)
 
 
 # Root endpoint

@@ -33,7 +33,7 @@ function show(text, passage) {
   $("#place").textContent = mark ? "The passage that was found is marked." : "The passage could not be marked: the document has changed since the search.";
 }
 
-const me = await enter("search");
+const me = await enter("documents:read");
 const [store, uri] = [opened().get("store"), opened().get("uri")];
 
 async function load() {

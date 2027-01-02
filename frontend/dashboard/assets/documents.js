@@ -15,7 +15,7 @@ function row({ title, uri, path, characters, added_at: added }) {
     cell("Text:", characters ? count(characters, "character")
       : el("span", { className: "wrong", textContent: "None read, only its name is found" })),
     cell("Added:", day(added) || "not recorded"),
-    el("td", { className: "end" }, ...(me.may.stores ? [el("button", {
+    el("td", { className: "end" }, ...(me.may["documents:delete"] ? [el("button", {
       className: "plain danger", type: "button", textContent: "Delete", ariaLabel: `Delete ${title}`,
       onclick: () => remove({ title, uri }),
     })] : [])));
@@ -23,7 +23,7 @@ function row({ title, uri, path, characters, added_at: added }) {
 
 let asked = 0;
 async function list(more = false) {
-  if (!me.may.search || !store()) return;
+  if (!me.may["documents:read"] || !store()) return;
   const turn = ++asked;
   const find = $("#find").value.trim();
   try {
@@ -131,7 +131,8 @@ async function deleteStore() {
 }
 
 // ---- The page
-me = await enter("search", "upload", "stores");
+me = await enter("documents:read", "upload", "stores");
+$("#unseen").hidden = me.may["documents:read"];
 $("#kept").hidden = me.server.documents_in !== "memory";
 $("#max-size").textContent = me.server.max_file_mb;
 $("#pictures").textContent = me.server.reads_pictures

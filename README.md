@@ -418,7 +418,7 @@ export FLAMEHAVEN_ADMIN_KEY=$(openssl rand -base64 32)
 <summary><b>401, 403 or 429</b></summary>
 
 - **401**: no key, a wrong one or an expired one. The header is `Authorization: Bearer sk_live_...`; keys are created with the value of `FLAMEHAVEN_ADMIN_KEY`.
-- **403**: the key does not have the permission, or is for another store.
+- **403**: the key does not have the permission, or is for another store. Opening a whole document needs `documents:read` and deleting one `documents:delete`; keys from before v1.12.1 have neither.
 - **429**: the limit of the key or of the address, or too many wrong keys. `Retry-After` says how long to wait.
 
 ```bash

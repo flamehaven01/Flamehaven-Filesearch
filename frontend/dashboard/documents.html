@@ -14,10 +14,10 @@
 <body>
 <div class="shell">
   <div class="rail">
-    <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.12.0</small></a>
+    <a class="brand" href="./"><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#logo"/></svg>FileSearch<small>v1.12.1</small></a>
     <nav aria-label="Pages">
       <a href="./" data-needs="search" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#search"/></svg>Search</a>
-      <a href="documents.html" aria-current="page" data-needs="search upload stores" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Documents</a>
+      <a href="documents.html" aria-current="page" data-needs="documents:read upload stores" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#folder"/></svg>Documents</a>
       <a href="keys.html" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#key"/></svg>Keys</a>
       <a href="server.html" data-needs="admin" hidden><svg class="icon" aria-hidden="true"><use href="assets/icons.svg#server"/></svg>Server</a>
     </nav>
@@ -50,7 +50,8 @@
                 <input id="files" type="file" multiple>
               </label>
             </div>
-            <div data-needs="search" hidden>
+            <p class="empty quiet" id="unseen" hidden>Your key does not show which documents are in here. That needs the permission <code>documents:read</code>.</p>
+            <div data-needs="documents:read" hidden>
               <div class="find" id="find-field" hidden><label class="fh-field">Find a document by its name<input class="fh-input" id="find" type="search" autocomplete="off"></label></div>
               <table class="fh-table" id="table" hidden>
                 <thead><tr><th scope="col">Document</th><th scope="col">Text</th><th scope="col">Added</th><th scope="col"><span class="unseen">Actions</span></th></tr></thead>
